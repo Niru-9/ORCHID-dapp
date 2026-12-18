@@ -1,7 +1,10 @@
-import { useState, useMemo } from 'react';
+import { ReviewDialog } from '../components/ConfirmModal';
+import { Users } from 'lucide-react';
+import { Status, PageHeading, Switcher } from '../components/Workspace';
+import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useWalletStore } from '../store/wallet';
-import { Users, GitBranch } from 'lucide-react';
+
 import { useToast } from '../components/Toast';
 
 // --- Internal: Payment Router Tab ---
@@ -15,13 +18,6 @@ function PaymentRouter() {
   const [showSaveTemplate, setShowSaveTemplate] = useState(false);
 
   const routedTxs = transactions.filter(t => t.type === 'Routed Payment');
-  const stats = useMemo(() => {
-    const totalVolume = routedTxs.reduce((acc, tx) => acc + parseFloat(tx.amount?.split(' ')[0] || 0), 0);
-    const successCount = routedTxs.filter(t => t.status === 'Completed').length;
-    const successRate = routedTxs.length > 0 ? ((successCount / routedTxs.length) * 100).toFixed(1) : '100.0';
-    return { totalVolume: totalVolume.toFixed(2), routesExecuted: routedTxs.length, successRate };
-  }, [routedTxs]);
-
   const estimatedFee = (splits.length * 0.00001).toFixed(5);
   const totalPercent = splits.reduce((acc, curr) => acc + Number(curr.percentage), 0);
   const handleAddSplit = () => setSplits([...splits, { address: '', percentage: 0 }]);
@@ -50,64 +46,47 @@ function PaymentRouter() {
 
   return (
     <div>
-      {/* Stats */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '2rem' }}>
-        {[
-          { label: 'Total Routed', value: `${stats.totalVolume} XLM` },
-          { label: 'Routes Executed', value: stats.routesExecuted },
-          { label: 'Success Rate', value: `${stats.successRate}%`, color: '#10b981' },
-        ].map((s, i) => (
-          <div key={i} className="card">
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{s.label}</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 700, marginTop: '0.5rem', color: s.color || 'var(--text-main)' }}>{s.value}</div>
-          </div>
-        ))}
-      </div>
-
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(0, 1fr)', gap: '2rem', marginBottom: '2rem' }} className="payment-router-grid">
         <div className="card">
-          <h3 className="card-title">Configure Route</h3>
+          <h3 className="card-title">Payment details</h3>
           <form onSubmit={handleSubmitForm} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-            <div className="form-group" style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '1rem', alignItems: 'end' }}>
+            <div className="amount-fee">
               <div>
-                <label className="form-label">Total Amount (XLM)</label>
-                <input type="number" step="0.01" value={totalAmount} onChange={(e) => setTotalAmount(e.target.value)} placeholder="0.00" className="form-input" required disabled={isRouting} style={{ marginTop: '0.5rem' }} />
+                <label className="form-label" htmlFor="split-amount">Amount in XLM</label>
+                <input type="number" step="0.01" id="split-amount" min="0.01" value={totalAmount} onChange={(e) => setTotalAmount(e.target.value)} placeholder="0.00" className="form-input" required disabled={isRouting} style={{ marginTop: '0.5rem' }} />
               </div>
-              <div style={{ padding: '0.75rem 1rem', background: 'rgba(168,85,247,0.05)', borderRadius: '8px', border: '1px solid rgba(168,85,247,0.1)', textAlign: 'center' }}>
-                <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Est. Fee</div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#a855f7' }}>{estimatedFee} XLM</div>
-              </div>
+              <span className="fee">Estimated fee <strong>{estimatedFee} XLM</strong></span>
             </div>
             <div style={{ borderBottom: '1px solid var(--glass-border)', paddingBottom: '1rem' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
-                <label className="form-label" style={{ marginBottom: 0 }}>Split Destinations <span style={{ color: totalPercent === 100 ? '#10b981' : '#ef4444', fontWeight: 600 }}>({totalPercent}%)</span></label>
+                <label className="form-label" style={{ marginBottom: 0 }}>Recipients <span className="allocation" aria-live="polite">{totalPercent}% assigned</span></label>
                 <button type="button" onClick={handleAddSplit} className="action-btn" style={{ fontSize: '0.75rem', padding: '0.25rem 0.5rem' }}>+ Add</button>
               </div>
               <div style={{ maxHeight: '220px', overflowY: 'auto', paddingRight: '0.5rem' }}>
                 {splits.map((split, index) => (
                   <div key={index} style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.75rem', alignItems: 'center' }} className="split-row">
-                    <input type="text" value={split.address} onChange={(e) => handleSplitChange(index, 'address', e.target.value)} placeholder="G..." className="form-input mono" required disabled={isRouting} style={{ flex: 1 }} />
+                    <input type="text" aria-label={"Recipient " + (index+1)} value={split.address} onChange={(e) => handleSplitChange(index, 'address', e.target.value)} placeholder="G..." className="form-input mono" required disabled={isRouting} style={{ flex: 1 }} />
                     <div style={{ width: '80px', position: 'relative' }}>
-                      <input type="number" min="1" max="100" value={split.percentage} onChange={(e) => handleSplitChange(index, 'percentage', e.target.value)} className="form-input" required disabled={isRouting} />
+                      <input type="number" min="1" max="100" aria-label={"Share percentage " + (index+1)} value={split.percentage} onChange={(e) => handleSplitChange(index, 'percentage', e.target.value)} className="form-input" required disabled={isRouting} />
                       <span style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }}>%</span>
                     </div>
                     <div style={{ width: '80px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--accent-glow)', fontSize: '0.875rem', fontWeight: 600 }}>
                       {(totalAmount * (split.percentage / 100) || 0).toFixed(2)}
                     </div>
-                    {splits.length > 1 && <button type="button" onClick={() => handleRemoveSplit(index)} className="action-btn" style={{ padding: '0.5rem', borderColor: 'rgba(239,68,68,0.3)', color: '#ef4444' }} disabled={isRouting}>&times;</button>}
+                    {splits.length > 1 && <button type="button" aria-label={"Remove recipient " + (index+1)} onClick={() => handleRemoveSplit(index)} className="action-btn" style={{ padding: '0.5rem', borderColor: 'rgba(239,68,68,0.3)', color: '#ef4444' }} disabled={isRouting}>&times;</button>}
                   </div>
                 ))}
               </div>
             </div>
             <div style={{ display: 'flex', gap: '0.75rem' }}>
               <button type="submit" disabled={isRouting || !totalAmount || totalPercent !== 100} className="submit-btn" style={{ flex: 1 }}>
-                {isRouting ? 'Routing...' : 'Review & Execute Route'}
+                {isRouting ? 'Routing...' : 'Review payment'}
               </button>
               {!showSaveTemplate ? (
-                <button type="button" onClick={() => setShowSaveTemplate(true)} className="action-btn" style={{ whiteSpace: 'nowrap' }}>Save Template</button>
+                <button type="button" onClick={() => setShowSaveTemplate(true)} className="action-btn" style={{ whiteSpace: 'nowrap' }}>Save split</button>
               ) : (
                 <div style={{ display: 'flex', gap: '0.5rem' }}>
-                  <input type="text" placeholder="Template name" value={templateName} onChange={(e) => setTemplateName(e.target.value)} className="form-input" style={{ width: '140px', padding: '0.5rem' }} />
+                  <input type="text" aria-label="Template name" placeholder="Template name" value={templateName} onChange={(e) => setTemplateName(e.target.value)} className="form-input" style={{ width: '140px', padding: '0.5rem' }} />
                   <button type="button" onClick={handleSaveTemplate} className="action-btn" style={{ padding: '0.5rem 0.75rem' }}>Save</button>
                 </div>
               )}
@@ -116,7 +95,7 @@ function PaymentRouter() {
         </div>
 
         <div className="card" style={{ display: 'flex', flexDirection: 'column' }}>
-          <h3 className="card-title">Saved Templates</h3>
+          <h3 className="card-title">Saved splits</h3>
           {savedRouteTemplates && savedRouteTemplates.length > 0 ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
               {savedRouteTemplates.map((template, i) => (
@@ -124,8 +103,8 @@ function PaymentRouter() {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                     <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>{template.name}</div>
                     <div style={{ display: 'flex', gap: '0.4rem' }}>
-                      <button onClick={() => loadTemplate(template)} style={{ padding: '0.3rem 0.65rem', borderRadius: '6px', border: '1px solid rgba(168,85,247,0.25)', background: 'rgba(168,85,247,0.08)', color: '#a855f7', fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer' }}>Load</button>
-                      <button onClick={() => deleteRouteTemplate(template.name)} style={{ padding: '0.3rem 0.5rem', borderRadius: '6px', border: '1px solid rgba(239,68,68,0.15)', background: 'transparent', color: '#ef4444', fontSize: '0.72rem', cursor: 'pointer' }}>&times;</button>
+                      <button onClick={() => loadTemplate(template)} style={{ padding: '0.3rem 0.65rem', borderRadius: '6px', border: '1px solid rgba(168,85,247,0.25)', background: 'rgba(168,85,247,0.08)', color: 'var(--primary)', fontSize: '0.72rem', fontWeight: 600, cursor: 'pointer' }}>Load</button>
+                      <button aria-label={"Delete " + template.name} onClick={() => deleteRouteTemplate(template.name)} style={{ padding: '0.3rem 0.5rem', borderRadius: '6px', border: '1px solid rgba(239,68,68,0.15)', background: 'transparent', color: '#ef4444', fontSize: '0.72rem', cursor: 'pointer' }}>&times;</button>
                     </div>
                   </div>
                   <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{template.splits.length} recipients · {template.splits.map(s => `${s.percentage}%`).join(', ')}</div>
@@ -134,15 +113,15 @@ function PaymentRouter() {
             </div>
           ) : (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '2rem 1rem' }}>
-              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>No saved templates yet. Configure a route and click <span style={{ color: '#a855f7' }}>Save Template</span>.</div>
+              <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>No saved templates yet. Configure a route and click <span style={{ color: 'var(--primary)' }}>Save Template</span>.</div>
             </div>
           )}
         </div>
       </div>
 
-      {/* Routing History */}
+      {/* Past payments */}
       <div className="card">
-        <h3 className="card-title">Routing History</h3>
+        <h3 className="card-title">Payment history</h3>
         <div className="table-container">
           <table><thead><tr><th>Route ID</th><th>Recipients</th><th>Amount</th><th>Time</th><th>Status</th></tr></thead>
             <tbody>
@@ -152,7 +131,7 @@ function PaymentRouter() {
                   <td style={{ fontSize: '0.85rem' }}>{tx.recipients}</td>
                   <td className="stat-value">{tx.amount}</td>
                   <td>{new Date(tx.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                  <td><span className={`badge ${tx.status === 'Completed' ? 'success' : 'error'}`}>{tx.status}</span></td>
+                  <td><Status>{tx.status}</Status></td>
                 </tr>
               )) : <tr><td colSpan="5" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No routed payments yet.</td></tr>}
             </tbody>
@@ -161,10 +140,7 @@ function PaymentRouter() {
       </div>
 
       {/* Confirmation Modal */}
-      {showConfirm && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div className="card" style={{ maxWidth: '480px', width: '90%' }}>
-            <h3 className="card-title" style={{ marginBottom: '1rem' }}>Confirm Route Execution</h3>
+      <ReviewDialog open={showConfirm} onClose={()=>setShowConfirm(false)} title="Review split payment">
             <div style={{ marginBottom: '1rem' }}>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Total Amount</div>
               <div style={{ fontSize: '1.5rem', fontWeight: 700 }}>{totalAmount} XLM</div>
@@ -176,15 +152,13 @@ function PaymentRouter() {
               </div>
             ))}
             <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0.75rem 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-              <span>Est. Fee</span><span style={{ color: '#a855f7' }}>{estimatedFee} XLM</span>
+              <span>Estimated fee</span><span style={{ color: 'var(--primary)' }}>{estimatedFee} XLM</span>
             </div>
             <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1rem' }}>
               <button onClick={() => setShowConfirm(false)} className="action-btn" style={{ flex: 1, justifyContent: 'center' }}>Cancel</button>
-              <button onClick={handleRoute} className="submit-btn" style={{ flex: 1 }}>Confirm & Sign</button>
+              <button onClick={handleRoute} className="submit-btn" style={{ flex: 1 }}>Continue to wallet</button>
             </div>
-          </div>
-        </div>
-      )}
+      </ReviewDialog>
     </div>
   );
 }
@@ -239,23 +213,10 @@ function BulkPayoutsTab() {
 
   return (
     <div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '2rem' }}>
-        {[
-          { label: 'Batches Executed', value: bulkTxs.length },
-          { label: 'Total Disbursed', value: `${bulkTxs.reduce((acc, tx) => acc + parseFloat(tx.amount?.split(' ')[0] || 0), 0).toFixed(2)} XLM` },
-          { label: 'Available Balance', value: balance ? `${parseFloat(balance).toFixed(2)} XLM` : '---', color: exceedsBalance ? '#ef4444' : '#10b981' },
-        ].map((s, i) => (
-          <div key={i} className="card">
-            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em', fontWeight: 600 }}>{s.label}</div>
-            <div style={{ fontSize: '1.6rem', fontWeight: 700, marginTop: '0.5rem', color: s.color || 'var(--text-main)' }}>{s.value}</div>
-          </div>
-        ))}
-      </div>
-
       <div className="grid-2">
         <div className="card">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.5rem' }}>
-            <h3 className="card-title" style={{ marginBottom: 0 }}>Configure Bulk Transfer</h3>
+            <h3 className="card-title" style={{ marginBottom: 0 }}>Recipients</h3>
             <div style={{ color: exceedsBalance ? '#ef4444' : 'var(--accent-glow)', fontWeight: 600 }}>Total: {totalAmount.toFixed(2)} XLM</div>
           </div>
           <form onSubmit={handleSubmitForm} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -274,12 +235,12 @@ function BulkPayoutsTab() {
               <div style={{ maxHeight: '280px', overflowY: 'auto', paddingRight: '0.5rem' }}>
                 {recipients.map((recipient, index) => (
                   <div key={index} style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.75rem', alignItems: 'center' }}>
-                    <input type="text" value={recipient.address} onChange={(e) => handleRecipientChange(index, 'address', e.target.value)} placeholder="G..." className="form-input mono" style={{ flex: 1 }} disabled={isProcessing} />
+                    <input type="text" aria-label={"Recipient " + (index+1)} value={recipient.address} onChange={(e) => handleRecipientChange(index, 'address', e.target.value)} placeholder="G..." className="form-input mono" style={{ flex: 1 }} disabled={isProcessing} />
                     <div style={{ width: '120px', position: 'relative' }}>
-                      <input type="number" step="0.01" min="0.01" value={recipient.amount} onChange={(e) => handleRecipientChange(index, 'amount', e.target.value)} placeholder="0.00" className="form-input" disabled={isProcessing} style={{ paddingRight: '2.5rem' }} />
+                      <input type="number" step="0.01" min="0.01" aria-label={"Amount " + (index+1)} value={recipient.amount} onChange={(e) => handleRecipientChange(index, 'amount', e.target.value)} placeholder="0.00" className="form-input" disabled={isProcessing} style={{ paddingRight: '2.5rem' }} />
                       <span style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', fontSize: '0.75rem' }}>XLM</span>
                     </div>
-                    {recipients.length > 1 ? <button type="button" onClick={() => handleRemoveRecipient(index)} className="action-btn" style={{ padding: '0.5rem', borderColor: 'rgba(239,68,68,0.3)', color: '#ef4444' }} disabled={isProcessing}>&times;</button> : <div style={{ width: '38px' }} />}
+                    {recipients.length > 1 ? <button type="button" aria-label={"Remove recipient " + (index+1)} onClick={() => handleRemoveRecipient(index)} className="action-btn" style={{ padding: '0.5rem', borderColor: 'rgba(239,68,68,0.3)', color: '#ef4444' }} disabled={isProcessing}>&times;</button> : <div style={{ width: '38px' }} />}
                   </div>
                 ))}
               </div>
@@ -290,7 +251,7 @@ function BulkPayoutsTab() {
               </div>
             )}
             <button type="submit" disabled={isProcessing || totalAmount <= 0 || exceedsBalance} className="submit-btn">
-              {isProcessing ? 'Processing...' : `Review & Execute Payout (${validCount} recipients)`}
+              {isProcessing ? 'Processing...' : `Review payout (${validCount} recipients)`}
             </button>
           </form>
         </div>
@@ -307,7 +268,7 @@ function BulkPayoutsTab() {
                     </td>
                     <td style={{ fontWeight: 600, color: 'var(--text-main)' }}>{tx.amount}</td>
                     <td>{new Date(tx.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</td>
-                    <td><span className={`badge ${tx.status === 'Completed' ? 'success' : 'error'}`}>{tx.status}</span></td>
+                    <td><Status>{tx.status}</Status></td>
                   </tr>
                 )) : <tr><td colSpan="4" style={{ textAlign: 'center', color: 'var(--text-muted)' }}>No batch transfers yet.</td></tr>}
               </tbody>
@@ -316,13 +277,10 @@ function BulkPayoutsTab() {
         </div>
       </div>
 
-      {showConfirm && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000 }}>
-          <div className="card" style={{ maxWidth: '480px', width: '90%' }}>
-            <h3 className="card-title" style={{ marginBottom: '1rem' }}>Confirm Bulk Payout</h3>
+      <ReviewDialog open={showConfirm} onClose={()=>setShowConfirm(false)} title="Review bulk payout">
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}><span style={{ color: 'var(--text-muted)' }}>Recipients</span><span style={{ fontWeight: 600 }}>{validCount}</span></div>
             <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}><span style={{ color: 'var(--text-muted)' }}>Total Amount</span><span style={{ fontWeight: 600 }}>{totalAmount.toFixed(4)} XLM</span></div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}><span style={{ color: 'var(--text-muted)' }}>Est. Network Fee</span><span style={{ color: '#a855f7' }}>{(validCount * 0.00001).toFixed(5)} XLM</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '1rem' }}><span style={{ color: 'var(--text-muted)' }}>Est. Network Fee</span><span style={{ color: 'var(--primary)' }}>{(validCount * 0.00001).toFixed(5)} XLM</span></div>
             <div style={{ maxHeight: '180px', overflowY: 'auto', marginBottom: '1rem', padding: '0.5rem', background: 'rgba(0,0,0,0.2)', borderRadius: '8px' }}>
               {recipients.filter(r => r.address && r.amount).map((r, i) => (
                 <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.35rem 0', borderBottom: '1px solid var(--glass-border)', fontSize: '0.8rem' }}>
@@ -333,11 +291,9 @@ function BulkPayoutsTab() {
             </div>
             <div style={{ display: 'flex', gap: '0.75rem' }}>
               <button onClick={() => setShowConfirm(false)} className="action-btn" style={{ flex: 1, justifyContent: 'center' }}>Cancel</button>
-              <button onClick={handleExecuteBulk} className="submit-btn" style={{ flex: 1 }}>Confirm & Sign</button>
+              <button onClick={handleExecuteBulk} className="submit-btn" style={{ flex: 1 }}>Continue to wallet</button>
             </div>
-          </div>
-        </div>
-      )}
+      </ReviewDialog>
     </div>
   );
 }
@@ -346,53 +302,13 @@ function BulkPayoutsTab() {
 export default function PaymentHub() {
   const [activeTab, setActiveTab] = useState('router');
 
-  const tabs = [
-    { id: 'router', label: 'Payment Router', icon: GitBranch, desc: 'Split-payment routing with atomic settlement' },
-    { id: 'bulk', label: 'Bulk Payouts', icon: Users, desc: 'Mass-disbursement & enterprise payroll' },
-  ];
-
+  const { balance } = useWalletStore();
   return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-      <div className="view-header">
-        <div>
-          <div className="section-label">Payment Execution</div>
-          <h2 className="view-title">Send Money</h2>
-          <p className="view-subtitle">
-            Send to one person or split a payment across multiple recipients in a single transaction. Every payment settles in under 5 seconds with a fraction-of-a-cent fee.
-          </p>
-        </div>
-      </div>
-
-      {/* Tab Switcher */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0', marginBottom: '2rem', border: '1px solid var(--border)', borderRadius: '0.75rem', overflow: 'hidden' }}>
-        {tabs.map((tab, i) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              style={{
-                display: 'flex', alignItems: 'flex-start', gap: '0.75rem',
-                padding: '1.25rem 1.5rem', border: 'none', cursor: 'pointer',
-                background: isActive ? 'rgba(168,85,247,0.08)' : 'var(--bg-surface)',
-                borderRight: i === 0 ? '1px solid var(--border)' : 'none',
-                borderBottom: isActive ? `2px solid var(--accent)` : '2px solid transparent',
-                transition: 'all 0.2s ease', textAlign: 'left',
-              }}
-            >
-              <div style={{ width: 36, height: 36, borderRadius: 8, background: isActive ? 'rgba(168,85,247,0.15)' : 'rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <Icon size={16} color={isActive ? 'var(--accent)' : 'var(--text-muted)'} />
-              </div>
-              <div>
-                <div style={{ fontSize: '0.9rem', fontWeight: 700, color: isActive ? 'var(--text-main)' : 'var(--text-muted)', marginBottom: '0.2rem' }}>{tab.label}</div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', lineHeight: 1.5 }}>{tab.desc}</div>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
+    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+      <PageHeading title="Payment hub" action={<span className="balance-label">Wallet · {balance == null ? '—' : Number(balance).toLocaleString(undefined,{maximumFractionDigits:7})} XLM</span>}>
+        {activeTab === 'router' ? 'Divide one payment by percentage. Shares must add up to 100%.' : 'Set an individual amount for each recipient.'}
+      </PageHeading>
+      <Switcher label="Payment method" items={[[ 'router','Split payment'],['bulk','Bulk payout']]} value={activeTab} onChange={setActiveTab}/>
       {/* Tab Content */}
       <AnimatePresence mode="wait">
         <motion.div
@@ -408,5 +324,3 @@ export default function PaymentHub() {
     </motion.div>
   );
 }
-
-

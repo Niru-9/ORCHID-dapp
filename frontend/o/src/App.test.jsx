@@ -1,20 +1,11 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import App from './App';
 
-// Mock the 3D Canvas and Globe to avoid WebGL issues in jsdom
-vi.mock('@react-three/fiber', () => ({
-  Canvas: ({ children }) => <div>{children}</div>,
-}));
-
-vi.mock('./components/Globe', () => ({
-  Globe: () => <div data-testid="mock-globe" />,
-}));
-
-// Mock the zustand stores
+const session = vi.hoisted(() => ({ address: null }));
 vi.mock('./store/wallet', () => ({
   useWalletStore: () => ({
-    address: null,
+    address: session.address, fetchBalance: vi.fn(),
     balance: null,
     isConnecting: false,
     error: null,
@@ -30,7 +21,7 @@ vi.mock('./store/analytics', () => ({
     totalVolume: 0,
     successCount: 0,
     failCount: 0,
-    nodeCount: 0,
+    nodeCount: 0, registerNode: vi.fn(), seedLiquidityFromChain: vi.fn(),
     backendAccuracy: null,
     fetchBalances: vi.fn(),
     fetchBackendMetrics: vi.fn(),
@@ -41,7 +32,7 @@ vi.mock('./store/analytics', () => ({
 vi.mock('./store/networkStats', () => ({
   useNetworkStats: () => ({
     knownAddresses: [],
-    nodeCount: 0,
+    nodeCount: 0, registerNode: vi.fn(), seedLiquidityFromChain: vi.fn(),
     settlementTime: null,
     networkColor: '#10b981',
     fetchSettlementTime: vi.fn(),
@@ -54,14 +45,52 @@ describe('App Component', () => {
     expect(screen.getAllByText(/ORCHID/i).length).toBeGreaterThan(0);
   });
 
-  it('renders the Send Money CTA button', () => {
+  it('keeps wallet connection on the app entry page', () => {
+    window.history.replaceState({}, '', '/app');
     render(<App />);
-    const button = screen.getByRole('button', { name: /Send Money/i });
-    expect(button).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Connect wallet/i }).length).toBeGreaterThan(0);
+    window.history.replaceState({}, '', '/');
   });
 
-  it('renders the 3D globe mock', () => {
+  it('explains escrow before connecting', () => {
     render(<App />);
-    expect(screen.getByTestId('mock-globe')).toBeInTheDocument();
+    expect(screen.queryByText(/Connect wallet/i)).toBeNull();
+    expect(screen.getAllByRole('link',{name:'Open app'})).toHaveLength(1);
+    expect(screen.getByRole('link',{name:'Docs'})).toHaveAttribute('href','/docs');
+    const heading = screen.getByRole('heading', { name: 'Smart escrow' });
+    heading.click();
+    expect(heading.closest('details')).toHaveAttribute('open');
+  });
+  it('opens public documentation without wallet actions',()=>{
+    window.history.replaceState({}, '', '/docs');
+    try {
+      render(<App/>);
+      expect(screen.getByRole('heading',{name:'Orchid documentation'})).toBeInTheDocument();
+      expect(screen.queryByRole('button',{name:/connect wallet/i})).toBeNull();
+      expect(screen.queryByRole('link',{name:'Open app'})).toBeNull();
+      expect(screen.getByRole('link',{name:/^06.*Smart contracts/})).toHaveAttribute('href','#contracts');
+    } finally { window.history.replaceState({}, '', '/'); }
+  });
+  it('shows the connected dashboard and labelled transfer fields', async () => {
+    window.history.replaceState({}, '', '/app');
+    session.address = 'GTESTADDRESS';
+    try {
+      render(<App />);
+      expect(await screen.findByLabelText('Recipient address')).toBeInTheDocument();
+      expect(screen.getByLabelText('Amount')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Review payment' })).toBeDisabled();
+      expect(screen.getByRole('combobox', { name: 'Payment period' })).toBeInTheDocument();
+      expect(screen.queryByRole('link', {name:'System status'})).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('Recipient address'),{target:{value:'GRECIPIENT'}});
+      fireEvent.change(screen.getByLabelText('Amount'),{target:{value:'25'}});
+      fireEvent.click(screen.getByRole('button',{name:'Review payment'}));
+      expect(await screen.findByRole('dialog',{name:'Review payment'})).toHaveTextContent('GRECIPIENT');
+      fireEvent.click(screen.getByRole('button',{name:'Edit'}));
+      expect(screen.getByLabelText('Amount')).toHaveValue(25);
+      expect(screen.getByRole('link', { name: 'Credit score' })).toHaveAttribute('href', '/credit-score');
+    } finally {
+      session.address = null;
+      window.history.replaceState({}, '', '/');
+    }
   });
 });

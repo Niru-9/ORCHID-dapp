@@ -201,7 +201,8 @@ export const useWalletStore = create(
             await api.registerWallet(result.address);
           } catch (e) { console.warn('[Orchid] Backend register failed:', e.message); }
         } catch (err) {
-          set({ isConnecting: false, error: err.message });
+          const cancelled = /user closed (the )?modal|wallet connection cancel(l)?ed/i.test(err?.message);
+          set({ isConnecting: false, error: cancelled ? null : 'Could not connect. Check your wallet and try again.' });
         }
       },
 
@@ -257,6 +258,39 @@ export const useWalletStore = create(
       },
 
       // ΓöÇΓöÇ Send (Dashboard quick transfer) ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
+      submitSwap: async ({tx,address,expires}) => {
+        if (isPublic || HORIZON_URL.replace(/\/$/,'') !== 'https://horizon-testnet.stellar.org' ||
+            !tx || tx.source !== address || address !== get().address || tx.networkPassphrase !== StellarNetworks.TESTNET)
+          throw Error('Use the connected Stellar testnet wallet.');
+        if (Date.now() >= expires*1000) throw Error('Quote expired. Request a new quote.');
+        const result = await StellarWalletsKit.signTransaction(tx.toXDR(), {
+          networkPassphrase: StellarNetworks.TESTNET, address
+        });
+        const xdr = typeof result === 'string' ? result : result?.signedTxXdr ?? result?.xdr;
+        if (!xdr) throw Error('Signing cancelled.');
+        const signed = TransactionBuilder.fromXDR(xdr, StellarNetworks.TESTNET);
+        const hash = tx.hash().toString('hex');
+        if (address !== get().address || signed.hash().toString('hex') !== hash || !signed.signatures.length)
+          throw Error('Wallet or transaction changed. Review a new quote.');
+        if (Date.now() >= expires*1000) throw Error('Quote expired before submission.');
+        let response;
+        try {
+          response = await server.submitTransaction(signed);
+        } catch (err) {
+          if (err?.response?.data?.extras?.result_codes) throw Error(horizonError(err));
+          return {hash,unknown:true};
+        }
+        if (!response.successful || response.hash !== hash) return {hash,unknown:true};
+        if (get().address === address) {
+          const op = tx.operations.at(-1);
+          const record = {id:hash,hash,type:'Swap',amount:op.sendAmount+' '+op.sendAsset.getCode(),
+            status:'Completed',time:new Date().toISOString()};
+          set(s=>({transactions:[record,...s.transactions]}));
+          void get().fetchBalance();
+        }
+        return {hash};
+      },
+
       sendTransaction: async (destination, amount) => {
         const { address } = get();
         if (!address) throw new Error('Wallet not connected');
@@ -373,7 +407,7 @@ export const useWalletStore = create(
       // ΓöÇΓöÇ Escrow ΓÇö Soroban Contract ΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇΓöÇ
       // Funds go directly into the deployed Soroban escrow contract.
       // No custody wallet ΓÇö the contract enforces all rules trustlessly.
-      createEscrow: async (seller, amount, asset, description, expiryDays, useArbitration = false) => {
+      createEscrow: async (seller, amount, asset, description, expiryDays, useArbitration = false, arbiters = []) => {
         const { address } = get();
         if (!address) throw new Error('Wallet not connected');
         if (!import.meta.env.VITE_ESCROW_CONTRACT_ID)
@@ -381,7 +415,7 @@ export const useWalletStore = create(
 
         const { contractCreateEscrow } = await import('./escrow_contract.js');
         const { escrow_id, hash } = await contractCreateEscrow(
-          address, seller, parseFloat(amount), parseInt(expiryDays), useArbitration
+          address, seller, parseFloat(amount), parseInt(expiryDays), useArbitration, arbiters
         );
 
         const expiresAt = new Date(Date.now() + parseInt(expiryDays) * 86400000).toISOString();
@@ -693,6 +727,9 @@ export const useWalletStore = create(
     }),
     {
       name: 'wallet-store-v3',
+      // A wallet picker is always closed when the page starts.
+      merge: (saved, current) => ({ ...current, ...saved, isConnecting: false, error: null }),
+      partialize: ({ isConnecting, error, ...wallet }) => wallet,
       storage: {
         getItem: (name) => {
           const str = localStorage.getItem(name);

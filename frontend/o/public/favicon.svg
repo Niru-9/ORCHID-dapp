@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#C9A857"/>
-  <polygon points="32,10 50,21 50,43 32,54 14,43 14,21" fill="none" stroke="#0E0E10" stroke-width="3.5" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="#c5a6ff">
+<path d="M24 29C12 17 18 7 24 2c6 5 12 15 0 27Z"/>
+<path id="wing" d="M22 32C9 34 1 24 1 12c14 1 18 9 21 20Zm1 3C16 33 7 35 5 43c9 2 16 0 18-8Z"/>
+<use href="#wing" transform="translate(48) scale(-1 1)"/>
+<path d="M24 35q-6 6 0 12 6-6 0-12"/>
 </svg>

@@ -1,32 +1,15 @@
-/**
- * Layout.jsx — Authenticated app shell. Wraps every page after wallet connection.
- * Renders: 3D globe background, sidebar nav, mobile top bar, toast container.
- * Runs background polling: balance every 30s, settlement time every 60s.
- * Redirects to landing page if no wallet is connected.
- */
+import {useAlerts} from '../store/alerts';
+import { Dialog } from '@base-ui/react/dialog';
 import { useEffect, useState } from 'react';
-import { Outlet, Navigate } from 'react-router-dom';
+import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { useWalletStore } from '../store/wallet';
 import { useNetworkStats } from '../store/networkStats';
-import { Canvas } from '@react-three/fiber';
-import { Globe } from '../components/Globe';
 import Sidebar from '../components/Sidebar';
 import ToastContainer from '../components/Toast';
-import { Menu, X } from 'lucide-react';
+import { Menu } from 'lucide-react';
 
-/**
- * Layout — the authenticated app shell.
- * Every page inside the app renders through this component.
- * It owns:
- *  - The 3D globe background (Three.js via @react-three/fiber)
- *  - The sidebar navigation
- *  - The mobile top bar (hamburger menu)
- *  - The global toast notification container
- *  - Background polling intervals (balance, settlement time)
- *
- * If no wallet is connected, it redirects to the landing page.
- */
 export default function Layout() {
+  const { pathname } = useLocation();
   const { address, fetchBalance } = useWalletStore();
   const { registerNode, seedLiquidityFromChain, fetchSettlementTime } = useNetworkStats();
 
@@ -61,54 +44,37 @@ export default function Layout() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address]);
 
+  useEffect(() => {
+    document.querySelector('.main-view')?.scrollTo?.(0, 0);
+    setSidebarOpen(false);
+  }, [pathname]);
+
+  const market=useAlerts(Boolean(address) && pathname==="/markets");
   // Auth guard — if no wallet is connected, redirect to the landing page
-  if (!address) return <Navigate to="/" replace />;
+  if (!address) return <Navigate to="/app" replace />;
 
   return (
     <div className="app-layout">
-      {/* 3D Background — the animated globe rendered with Three.js */}
-      <div className="bg-canvas">
-        <Canvas camera={{ position: [0, 0, 8], fov: 45 }}>
-          <Globe />
-        </Canvas>
-      </div>
-
-      {/* Mobile overlay backdrop — tapping it closes the sidebar drawer */}
-      {sidebarOpen && (
-        <div
-          onClick={() => setSidebarOpen(false)}
-          style={{
-            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)',
-            zIndex: 999, backdropFilter: 'blur(2px)',
-          }}
-        />
-      )}
-
-      {/* Sidebar — always visible on desktop, slides in from the left on mobile */}
-      <div className={`sidebar-wrapper ${sidebarOpen ? 'open' : ''}`}>
-        <Sidebar onClose={() => setSidebarOpen(false)} />
-      </div>
-
-      {/* Main content area — the active route's page renders here via <Outlet /> */}
+      <div className="desktop-rail"><Sidebar onClose={() => setSidebarOpen(false)}/></div>
       <div className="main-view">
-        {/* Mobile top bar — shows the hamburger menu button and app name */}
         <div className="mobile-topbar">
-          <button
-            className="hamburger-btn"
-            onClick={() => setSidebarOpen(true)}
-            aria-label="Open menu"
-          >
-            <Menu size={22} />
-          </button>
-          <span style={{ fontFamily: 'Orbitron, sans-serif', fontWeight: 700, fontSize: '1.1rem', letterSpacing: '0.1em' }}>
-            ORCHID
-          </span>
-          {/* Spacer keeps the title visually centered */}
-          <div style={{ width: 38 }} />
-        </div>
+          <Dialog.Root open={sidebarOpen} onOpenChange={setSidebarOpen}>
+            <Dialog.Trigger className="hamburger-btn" aria-label="Open menu"><Menu size={22}/></Dialog.Trigger>
+            <Dialog.Portal>
+              <Dialog.Backdrop className="review-shade"/>
+              <Dialog.Popup className="mobile-menu">
+                <Dialog.Title className="sr-label">Workspace menu</Dialog.Title>
+                <Sidebar onClose={()=>setSidebarOpen(false)}/>
+              </Dialog.Popup>
+            </Dialog.Portal>
+          </Dialog.Root>
 
+        </div>
         {/* React Router renders the matched child route here */}
-        <Outlet />
+        <main className="workspace" data-page={pathname.slice(1)}>
+          {import.meta.env.MODE === 'model' && <div className="model-note">Design preview · Sample wallet · Signing disabled <a href="/app">Replay entry</a></div>}
+          <Outlet context={market}/>
+        </main>
       </div>
 
       {/* Global toast notification container — floats over all content */}

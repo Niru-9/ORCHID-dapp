@@ -1,3 +1,4 @@
+import { PageHeading } from '../components/Workspace';
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
 import { useWalletStore } from '../store/wallet';
@@ -69,32 +70,10 @@ export default function Liquidation() {
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-      <div className="view-header">
-        <div>
-          <div className="section-label">Liquidation Engine</div>
-          <h2 className="view-title">Liquidation</h2>
-          <p className="view-subtitle">
-            When a borrower's collateral value falls below their outstanding debt, their position becomes eligible for liquidation. You step in, repay their debt, and receive their collateral plus a 5% bonus — keeping the protocol solvent and earning a reward for doing so.
-          </p>
-        </div>
-      </div>
-
-      {/* How it works strip */}
-      <div className="info-strip" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: '2.5rem', borderColor: 'rgba(245,158,11,0.2)' }}>
-        <div className="info-strip-item" style={{ background: 'rgba(245,158,11,0.03)' }}>
-          <div className="info-strip-title" style={{ color: '#f59e0b' }}>Health Factor Drops Below 1.0</div>
-          <p className="info-strip-body">A position becomes liquidatable when the borrower's collateral value × 66% drops below their outstanding debt. The health factor measures this ratio — below 1.0 means the protocol is at risk.</p>
-        </div>
-        <div className="info-strip-item" style={{ background: 'rgba(245,158,11,0.03)' }}>
-          <div className="info-strip-title" style={{ color: '#f59e0b' }}>You Repay the Debt</div>
-          <p className="info-strip-body">As a liquidator, you repay the borrower's outstanding loan on their behalf. This is executed atomically via the Orchid Pool smart contract — one transaction, no partial fills.</p>
-        </div>
-        <div className="info-strip-item" style={{ background: 'rgba(245,158,11,0.03)' }}>
-          <div className="info-strip-title" style={{ color: '#f59e0b' }}>You Earn a 5% Bonus</div>
-          <p className="info-strip-body">In return, you receive the borrower's full collateral plus a 5% liquidation bonus. This is your profit for keeping the protocol free of bad debt. The more positions you liquidate, the more you earn.</p>
-        </div>
-      </div>
-
+      <PageHeading title="Liquidation">Check a borrower’s collateral and outstanding debt before deciding whether to repay a loan.</PageHeading>
+      <details className="guide"><summary>How liquidation works</summary>
+        <p>A health factor below 1 signals an undercollateralized loan. Review the debt you would repay and the collateral you would receive before signing.</p>
+      </details>
       {/* Search */}
       <div className="card" style={{ marginBottom: '2rem' }}>
         <h3 className="card-title">Check a Position</h3>

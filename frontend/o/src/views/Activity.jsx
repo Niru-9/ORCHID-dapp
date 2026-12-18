@@ -1,3 +1,4 @@
+import { Status, Metrics, PageHeading, Switcher } from '../components/Workspace';
 /**
  * Activity — combines Tx History (my wallet) + Live Transactions (network-wide)
  */
@@ -32,6 +33,7 @@ function formatAmount(op) {
 
 // ── My History Tab ────────────────────────────────────────────────────────────
 function MyHistory({ address }) {
+  const { sampleOperations } = useWalletStore();
   const [ops, setOps] = useState([]);
   const [loading, setLoading] = useState(false);
   const [cursor, setCursor] = useState(null);
@@ -39,6 +41,7 @@ function MyHistory({ address }) {
   const [filter, setFilter] = useState('all');
 
   const fetchOps = useCallback(async (reset = false) => {
+    if (sampleOperations) { setOps(sampleOperations); setHasMore(false); return; }
     if (!address || loading) return;
     setLoading(true);
     try {
@@ -50,7 +53,7 @@ function MyHistory({ address }) {
       setHasMore(records.length === PAGE_SIZE);
     } catch (_) {}
     setLoading(false);
-  }, [address, cursor, loading]);
+  }, [address, cursor, loading, sampleOperations]);
 
   useEffect(() => {
     if (!address) return;
@@ -93,11 +96,11 @@ function MyHistory({ address }) {
             <thead><tr><th>Time</th><th>Type</th><th>Amount</th><th>From</th><th>To</th><th>Tx</th></tr></thead>
             <tbody>
               {filtered.length > 0 ? filtered.map((op, i) => {
-                const { color, label } = getOpType(op);
+                const { label } = getOpType(op);
                 return (
                   <tr key={i}>
                     <td style={{ fontSize: '0.78rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>{new Date(op.created_at).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}</td>
-                    <td><span style={{ padding: '0.2rem 0.6rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 600, background: `${color}18`, color }}>{label}</span></td>
+                    <td>{label}</td>
                     <td style={{ fontWeight: 600, fontSize: '0.85rem' }}>{formatAmount(op)}</td>
                     <td style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.72rem', color: 'var(--text-muted)' }}>{op.source_account?`${op.source_account.slice(0,6)}...${op.source_account.slice(-4)}`:'—'}</td>
                     <td style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.72rem', color: 'var(--text-muted)' }}>{(op.to||op.account)?`${(op.to||op.account).slice(0,6)}...${(op.to||op.account).slice(-4)}`:'—'}</td>
@@ -132,24 +135,8 @@ function NetworkLive() {
 
   return (
     <div>
-      <p style={{ fontSize: '0.9rem', color: 'var(--text-muted)', lineHeight: 1.7, marginBottom: '1.5rem', maxWidth: 640 }}>
-        Transactions are indexed from Stellar Horizon every 30 seconds and deduplicated by hash. Pending transactions are ones submitted but not yet confirmed in a ledger. Click any hash to verify on Stellar Expert.
-      </p>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
-        {[
-          ['Total Indexed', stats.total, 'var(--text-main)', 'All txs seen'],
-          ['Confirmed', stats.success, '#10b981', 'Settled on-chain'],
-          ['Failed', stats.failed, '#ef4444', 'Rejected by network'],
-          ['Pending', stats.pending, '#f59e0b', 'Awaiting confirmation'],
-        ].map(([l,v,c,d],i)=>(
-          <div key={i} className="card" style={{ borderTop: `2px solid ${c}` }}>
-            <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700, letterSpacing: '0.06em' }}>{l}</div>
-            <div style={{ fontSize: '1.75rem', fontWeight: 800, fontFamily: 'Orbitron,sans-serif', color: c, marginTop: '0.35rem', lineHeight: 1 }}>{v}</div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '0.3rem' }}>{d}</div>
-          </div>
-        ))}
-      </div>
-      <div style={{ display:'flex', gap:'0.4rem', marginBottom:'1.25rem' }}>
+      <Metrics items={[[ 'Indexed',stats.total],['Confirmed',stats.success],['Failed',stats.failed],['Pending',stats.pending]]}/>
+      <div className="activity-filter">
         {[['all','All'],['success','Success'],['failed','Failed'],['pending','Pending']].map(([v,l])=>(
           <button key={v} onClick={()=>setFilter(v)} style={{ padding:'0.35rem 0.875rem', borderRadius:'999px', border:`1px solid ${filter===v?'var(--accent-glow)':'var(--glass-border)'}`, background:filter===v?'rgba(168,85,247,0.1)':'transparent', color:filter===v?'var(--accent-glow)':'var(--text-muted)', cursor:'pointer', fontSize:'0.78rem', fontWeight:600 }}>{l}</button>
         ))}
@@ -164,10 +151,10 @@ function NetworkLive() {
             <tbody>
               {filtered.length>0?filtered.map((tx,i)=>(
                 <tr key={i}>
-                  <td>{tx.success===true?<span style={{display:'flex',alignItems:'center',gap:'0.3rem',color:'#10b981',fontSize:'0.8rem',fontWeight:600}}><CheckCircle2 size={13}/>OK</span>:tx.success===false?<span style={{display:'flex',alignItems:'center',gap:'0.3rem',color:'#ef4444',fontSize:'0.8rem',fontWeight:600}}><XCircle size={13}/>Fail</span>:<span style={{display:'flex',alignItems:'center',gap:'0.3rem',color:'#f59e0b',fontSize:'0.8rem',fontWeight:600}}><ActivityIcon size={13}/>Pending</span>}</td>
+                  <td><Status>{tx.success===true?"Completed":tx.success===false?"Failed":"Pending"}</Status></td>
                   <td style={{fontFamily:'JetBrains Mono,monospace',fontSize:'0.72rem'}}>{tx.txHash?<a href={`https://stellar.expert/explorer/testnet/tx/${tx.txHash}`} target="_blank" rel="noreferrer" style={{color:'var(--accent-glow)',display:'flex',alignItems:'center',gap:'3px'}}>{tx.txHash.slice(0,10)}... <ExternalLink size={10}/></a>:'—'}</td>
-                  <td><span style={{padding:'0.2rem 0.5rem',borderRadius:'999px',fontSize:'0.7rem',fontWeight:600,background:'rgba(168,85,247,0.1)',color:'#a855f7'}}>{tx.type||'Transfer'}</span></td>
-                  <td style={{fontWeight:600,color:tx.amount>0?'#10b981':'var(--text-muted)'}}>{tx.amount>0?`${tx.amount.toFixed(4)} XLM`:'—'}</td>
+                  <td>{tx.type||'Transfer'}</td>
+                  <td style={{fontWeight:600,color:'var(--text-main)'}}>{tx.amount>0?`${tx.amount.toFixed(4)} XLM`:'—'}</td>
                   <td style={{fontFamily:'JetBrains Mono,monospace',fontSize:'0.72rem',color:'var(--text-muted)'}}>{tx.sourceAccount?`${tx.sourceAccount.slice(0,6)}...${tx.sourceAccount.slice(-4)}`:'—'}</td>
                   <td style={{fontSize:'0.78rem',color:'var(--text-muted)'}}>{tx.submittedAt?new Date(tx.submittedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—'}</td>
                 </tr>
@@ -187,28 +174,8 @@ export default function Activity() {
 
   return (
     <motion.div initial={{ opacity:0, y:10 }} animate={{ opacity:1, y:0 }}>
-      <div className="view-header">
-        <div>
-          <div className="section-label">Transaction History</div>
-          <h2 className="view-title">Activity</h2>
-          <p className="view-subtitle">
-            Your complete on-chain transaction history pulled directly from Stellar Horizon — every payment, contract call, and escrow action your wallet has ever signed. Switch to Network Live to see all Orchid transactions indexed in real time across the entire protocol.
-          </p>
-        </div>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0', marginBottom: '2.5rem', border: '1px solid var(--border)', borderRadius: '1rem', overflow: 'hidden' }}>
-        {[
-          { id: 'mine', label: 'My History', desc: 'Every operation your wallet has signed on Stellar, fetched directly from Horizon. Filter by type, export to CSV, or load more history.' },
-          { id: 'network', label: 'Network Live', desc: 'All Orchid transactions indexed from Horizon in real time — payments, contract calls, escrow releases, and more. Deduplicated by transaction hash.' },
-        ].map(({ id, label, desc }, i) => (
-          <button key={id} onClick={() => setTab(id)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '1.5rem 2rem', border: 'none', cursor: 'pointer', background: tab === id ? 'rgba(56,189,248,0.06)' : 'var(--bg-surface)', borderBottom: tab === id ? '2px solid var(--accent)' : '2px solid transparent', borderRight: i === 0 ? '1px solid var(--border)' : 'none', transition: 'all 0.2s', textAlign: 'left' }}>
-            <span style={{ fontWeight: 700, fontSize: '1rem', color: tab === id ? 'var(--text-main)' : 'var(--text-muted)', marginBottom: '0.4rem' }}>{label}</span>
-            <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.6 }}>{desc}</span>
-          </button>
-        ))}
-      </div>
-
+      <PageHeading title="Activity">Browse your Stellar operations or follow payments across Orchid.</PageHeading>
+      <Switcher label="Activity source" items={[[ 'mine','My history'],['network','Network activity']]} value={tab} onChange={setTab}/>
       <AnimatePresence mode="wait">
         <motion.div key={tab} initial={{opacity:0,x:10}} animate={{opacity:1,x:0}} exit={{opacity:0,x:-10}} transition={{duration:0.15}}>
           {tab==='mine' ? <MyHistory address={address} /> : <NetworkLive />}

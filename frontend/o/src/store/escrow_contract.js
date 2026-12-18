@@ -1,3 +1,4 @@
+import {namedPanel,normalizeRecord,panelAddresses} from './testnetContracts';
 /**
  * Orchid Escrow Contract Client
  * ──────────────────────────────
@@ -27,6 +28,7 @@
 
 import {
   rpc as SorobanRpc,
+  Account,
   TransactionBuilder,
   Networks,
   nativeToScVal,
@@ -46,8 +48,8 @@ const BASE_FEE     = '300000'; // 0.03 XLM — covers Soroban compute fees
 // Native XLM token contract address on Stellar testnet
 const NATIVE_TOKEN  = import.meta.env.VITE_NATIVE_TOKEN  || 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC';
 
-// A funded account used for read-only simulations (no signing needed)
-const DUMMY_ACCOUNT = import.meta.env.VITE_ADMIN_ADDRESS  || 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN';
+// Simulation never submits or needs to load a funded account.
+const SIMULATION_SOURCE = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 
 // Initialize the Soroban RPC connection
 let rpcServer;
@@ -147,13 +149,13 @@ async function invokeContract(callerAddress, method, args) {
 /**
  * readOnly — simulates a read-only contract call without signing.
  * Used for all view functions (get_escrow, escrow_count, etc.)
- * Uses DUMMY_ACCOUNT so no wallet connection is needed to read data.
+ * Uses a simulation-only account so no wallet connection is needed to read data.
  * Returns the decoded native JS value, or null on failure.
  */
 async function readOnly(method, args) {
   if (!CONTRACT_ID) return null;
   try {
-    const account = await rpcServer.getAccount(DUMMY_ACCOUNT);
+    const account = new Account(SIMULATION_SOURCE, '0');
     const tx = new TransactionBuilder(account, {
       fee: BASE_FEE, networkPassphrase: NETWORK_PASS,
     })
@@ -164,7 +166,10 @@ async function readOnly(method, args) {
       .build();
     const sim = await rpcServer.simulateTransaction(tx);
     if (SorobanRpc.Api.isSimulationSuccess(sim) && sim.result?.retval)
-      return scValToNative(sim.result.retval);
+    {
+      const value=scValToNative(sim.result.retval);
+      return Array.isArray(value)?value.map(normalizeRecord):normalizeRecord(value);
+    }
   } catch { /* silent — read failures are non-critical */ }
   return null;
 }
@@ -190,7 +195,7 @@ export async function contractCreateEscrow(
   sellerAddress,
   amountXlm,
   expiryDays,
-  useArbitration = false
+  useArbitration = false, arbiters = []
 ) {
   const now      = Math.floor(Date.now() / 1000);
   const deadline = now + parseInt(expiryDays) * 86400;
@@ -199,11 +204,12 @@ export async function contractCreateEscrow(
   const createResult = await invokeContract(buyerAddress, 'create_escrow', [
     addressVal(buyerAddress),
     addressVal(sellerAddress),
+    ...(namedPanel ? [xdr.ScVal.scvVec(panelAddresses(arbiters.join(','),buyerAddress,sellerAddress).map(addressVal))] : []),
     addressVal(NATIVE_TOKEN),
     i128Val(amountXlm),
     u64Val(deadline),
     u64Val(deliveryWindowSecs),
-    xdr.ScVal.scvBool(useArbitration),
+    ...(namedPanel ? [] : [xdr.ScVal.scvBool(useArbitration)]),
   ]);
 
   const escrowId = scValToNative(createResult.result);
@@ -299,12 +305,10 @@ export async function contractRegisterArbiterWithStake(arbiterAddress, stakeXlm)
 
 /**
  * contractAutoRelease — anyone can call this after the escrow deadline passes.
- * Releases funds to the seller if delivery was confirmed, or refunds buyer otherwise.
+ * Only releases after delivery. Refunds use contractRefundAfterDeadline.
  */
 export async function contractAutoRelease(callerAddress, escrowId) {
-  return invokeContract(callerAddress, 'auto_release', [
-    u64Val(escrowId),
-  ]);
+  return contractAutoReleaseAfterDelivery(callerAddress, escrowId);
 }
 
 /**
@@ -379,7 +383,8 @@ export async function contractGetEligibleArbiterCount() {
  * Slashes minority voters, rewards the caller for executing, and transfers funds.
  * Caller earns a reward: max(0.05 XLM, 5% of the fee/slash pool).
  */
-export async function contractResolveDispute(callerAddress, escrowId) {
+export async function contractResolveDispute(callerAddress, escrowId, afterDeadline=false) {
+  if(namedPanel) return invokeContract(callerAddress,afterDeadline?'force_finalize':'finalize',[u64Val(escrowId)]);
   return invokeContract(callerAddress, 'resolve_dispute', [
     addressVal(callerAddress),
     u64Val(escrowId),
@@ -474,6 +479,11 @@ export async function contractGetUserEscrows(userAddress) {
 export async function contractGetActiveEscrows() {
   if (!CONTRACT_ID) return [];
   try {
+    if(namedPanel){
+      const entries=await readOnly('get_active_escrows',[]);
+      if(!Array.isArray(entries)) return null;
+      return entries.map(normalizeRecord);
+    }
     const total = await readOnly('escrow_count', []);
     if (!total || total === 0) return [];
     const count = Number(total);
@@ -482,7 +492,10 @@ export async function contractGetActiveEscrows() {
       u64Val(startId),
       u64Val(50),
     ]);
-    return result ?? [];
+    if (Array.isArray(result)) return result;
+    // The earlier testnet contract only exposes the unpaginated reader.
+    const legacy = await readOnly('get_active_escrows', []);
+    return Array.isArray(legacy) ? legacy.slice(-50) : [];
   } catch { return []; }
 }
 
@@ -512,6 +525,10 @@ export async function contractGetArbiterStake(arbiterAddress) {
  * Used to populate both parties' dashboards with their relevant escrows.
  */
 export async function getEscrowsForUser(userAddress) {
+  if(namedPanel) {
+    const records=await contractGetUserEscrows(userAddress);
+    if(Array.isArray(records)) return records.filter(r=>r.buyer===userAddress || r.seller===userAddress);
+  }
   if (!CONTRACT_ID) return [];
   try {
     const total = await readOnly('escrow_count', []);

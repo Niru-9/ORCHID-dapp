@@ -107,10 +107,8 @@ export default function Monitor() {
       <div className="view-header">
         <div>
           <div className="section-label">Infrastructure Health</div>
-          <h2 className="view-title">System Monitor</h2>
-          <p className="view-subtitle">
-            Live health checks for every layer of the Orchid stack — the backend API, Upstash Redis database, and Stellar Horizon. If any layer goes down, you'll see it here before users do. Auto-refreshes every 30 seconds.
-          </p>
+          <h2 className="view-title">System status</h2>
+          <p className="view-subtitle">Checks the API, database and Stellar connection every 30 seconds.</p>
         </div>
         <div style={{ display:'flex', alignItems:'center', gap:'0.75rem' }}>
           {lastCheck && <span style={{ fontSize:'0.75rem', color:'var(--text-muted)', fontFamily:'JetBrains Mono,monospace' }}>Last: {lastCheck.toLocaleTimeString()}</span>}
@@ -139,7 +137,7 @@ export default function Monitor() {
       </div>
 
       {/* Service checks */}
-      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(300px,1fr))', gap:'1.25rem', marginBottom:'2.5rem' }}>
+      <div data-services="true" style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(300px,1fr))', gap:'1.25rem', marginBottom:'2.5rem' }}>
 
         {/* Backend API */}
         <div className="card" style={{ borderTop: '2px solid #a855f7' }}>

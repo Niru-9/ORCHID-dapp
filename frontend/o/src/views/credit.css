@@ -1,0 +1,25 @@
+.credit-sheet { display:grid; grid-template-columns:1.15fr 1fr; border:1px solid var(--rule); border-radius:var(--corner); background:var(--sheet); overflow:hidden; }
+.credit-sheet > * { padding:clamp(20px,2.4vw,32px); min-width:0; }
+.workspace[data-page=credit-score] h2 { font-size:18px; font-weight:600; letter-spacing:-.035em; margin-bottom:14px; }
+.score-summary { background:linear-gradient(130deg,#292139,#17161f); border-right:1px solid var(--rule); }
+.score-number { display:flex; align-items:baseline; gap:10px; font-size:clamp(44px,5vw,64px); font-weight:600; letter-spacing:-.055em; }
+.score-number small,.score-number span { font-size:16px; letter-spacing:0; color:var(--secondary); font-weight:500; }
+.score-number span { margin-left:auto; color:var(--lilac); }
+.score-scale { position:relative; margin:22px 0 10px; }
+.score-scale div { display:flex; gap:3px; }
+.score-scale span { height:7px; border-radius:2px; background:#675d80; }
+.score-scale span:nth-child(2){ background:#80729d; }
+.score-scale span:nth-child(3){ background:#a08ac6; }
+.score-scale span:nth-child(4){ background:#bea2eb; }
+.score-scale span:nth-child(5){ background:#dcc7ff; }
+.score-scale i { position:absolute; top:-5px; width:4px; height:17px; background:white; box-shadow:0 0 0 2px var(--sheet); border-radius:3px; transform:translateX(-50%); }
+.credit-sheet p,.credit-guide p { margin-top:14px; }
+.credit-guide { padding:22px 0; border-bottom:1px solid var(--rule); }
+.credit-guide summary { color:var(--lilac); cursor:pointer; }
+.credit-history { margin-top:26px; }
+.credit-history article { padding:16px 0; border-bottom:1px solid var(--rule); }
+.credit-history article p { margin-top:6px; }
+@media(max-width:645px) {
+  .credit-sheet { grid-template-columns:1fr; }
+  .score-summary { border-right:none; border-bottom:1px solid var(--rule); }
+}

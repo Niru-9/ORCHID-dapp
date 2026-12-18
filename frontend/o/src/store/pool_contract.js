@@ -1,3 +1,4 @@
+import {termPool} from './testnetContracts';
 /**
  * Orchid Pool Contract Client
  * ────────────────────────────
@@ -18,6 +19,7 @@
 
 import {
   rpc as SorobanRpc,
+  Account,
   TransactionBuilder,
   Networks,
   nativeToScVal,
@@ -33,8 +35,8 @@ const CONTRACT_ID = import.meta.env.VITE_POOL_CONTRACT_ID || null;
 const NET_PASS    = Networks.TESTNET;
 const BASE_FEE    = '300000'; // 0.03 XLM — covers Soroban compute fees
 
-// Funded account used for read-only simulations (no wallet needed)
-const DUMMY = import.meta.env.VITE_ADMIN_ADDRESS || 'GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN';
+// Simulation never submits or needs to load a funded account.
+const SIMULATION_SOURCE = 'GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 
 // Safe RPC init — won't crash if env vars are missing
 let rpc;
@@ -80,6 +82,8 @@ async function invoke(caller, method, args) {
   if (!CONTRACT_ID) throw new Error('Pool contract not configured — set VITE_POOL_CONTRACT_ID in Vercel env vars');
   if (!rpc) throw new Error('RPC not initialized');
 
+  if(method==='early_withdraw_fd') throw Error('Early withdrawal is unavailable on this deployment.');
+  if(!termPool && ['create_fd','claim_fd'].includes(method)) throw Error('This pool has no verified term deposit interface.');
   const account  = await rpc.getAccount(caller);
   const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NET_PASS })
     .addOperation(Operation.invokeContractFunction({
@@ -134,7 +138,14 @@ async function invoke(caller, method, args) {
 async function readOnly(method, args) {
   if (!CONTRACT_ID || !rpc) return null;
   try {
-    const account = await rpc.getAccount(DUMMY);
+    if(termPool){
+      if(method==='max_borrowable') method='get_max_borrow';
+      if(['get_protocol_fees','get_user_loans','get_dashboard_data','get_insurance_status','expected_interest'].includes(method)) return null;
+    } else {
+      if(method==='get_max_borrow') method='max_borrowable';
+      if(method==='get_pool_stats') method='get_pool_state';
+    }
+    const account = new Account(SIMULATION_SOURCE, '0');
     const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NET_PASS })
       .addOperation(Operation.invokeContractFunction({
         contract: CONTRACT_ID,

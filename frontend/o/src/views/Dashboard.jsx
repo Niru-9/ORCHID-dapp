@@ -1,21 +1,56 @@
-/**
- * Dashboard.jsx — Main app home screen after wallet connection.
- * Shows: XLM balance, quick send form, 3 primary action cards (Send/Lock/Earn),
- * recent transactions, credit score preview, and earn yield teaser.
- */
+import { ReviewDialog } from '../components/ConfirmModal';
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, Eye, EyeOff, Send, CheckCircle2, AlertCircle, ArrowRight, CornerUpRight, Layers, Split } from 'lucide-react';
 import { useWalletStore } from '../store/wallet';
 import { useAnalytics } from '../store/analytics';
 import { useLendingStore } from '../store/lending';
-import { motion } from 'framer-motion';
-import { Send, Lock, TrendingUp, CheckCircle2, AlertCircle, Activity, ArrowRight, RefreshCw } from 'lucide-react';
+import { Status, PageHeading } from '../components/Workspace';
+
+const paymentTypes = ['Transfer', 'Routed Payment', 'Bulk Payout'];
+const format = value => Number(value).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:7});
+
+function Outflow({transactions}) {
+  const [period,setPeriod] = useState(14);
+  const [selected,setSelected] = useState(null);
+  const days = Array.from({length:period}, (_,i) => {
+    const day = new Date();
+    day.setDate(day.getDate() - period + i + 1);
+    return { date: day, label: day.toLocaleDateString(undefined,{month:'short',day:'numeric'}), amount:0 };
+  });
+  for (const tx of transactions) {
+    if (tx.status !== 'Completed' || !paymentTypes.includes(tx.type)) continue;
+    const day = days.find(d => d.date.toDateString() === new Date(tx.time).toDateString());
+    if (day) day.amount += parseFloat(tx.amount) || 0;
+  }
+  const max = Math.max(...days.map(d => d.amount));
+  const total = days.reduce((sum,d) => sum + d.amount,0);
+  return <section className="outflow">
+    <div className="line">
+      <h2>Payments sent</h2>
+      <select aria-label="Payment period" value={period} onChange={e => {setPeriod(Number(e.target.value));setSelected(null)}}>
+        {[7,14,30].map(n=><option key={n} value={n}>Last {n} days</option>)}
+      </select>
+    </div>
+    {max ? <>
+      <p className="period-amount"><strong>{format(days[selected]?.amount ?? total)} XLM</strong> {days[selected]?.label || 'in this period'}</p>
+      <div className="bars" onMouseLeave={()=>setSelected(null)}>
+        {days.map((d,i)=><button key={i} aria-label={d.label + ', ' + format(d.amount) + ' XLM'}
+          onFocus={()=>setSelected(i)} onBlur={()=>setSelected(null)} onMouseEnter={()=>setSelected(i)}
+          onClick={()=>setSelected(i)} aria-pressed={selected===i}>
+          <span style={{height:d.amount/max*100+'%'}}/>
+        </button>)}
+      </div>
+      <div className="line"><small>{days[0].label}</small><small>This browser</small><small>Today</small></div>
+    </> : <p>No completed payments recorded here in this period.</p>}
+  </section>;
+}
 
 export default function Dashboard() {
-  const { address, balance, sendTransaction, transactions } = useWalletStore();
-  const { creditScore, poolBalance } = useLendingStore();
+  const { balance, sendTransaction, transactions } = useWalletStore();
+  const { creditScore, loans } = useLendingStore();
   const { fetchBalances, fetchBackendMetrics } = useAnalytics();
-  const navigate = useNavigate();
+
 
   const [destination, setDestination] = useState('');
   const [amount, setAmount] = useState('');
@@ -30,8 +65,9 @@ export default function Dashboard() {
     return () => { clearInterval(t1); clearInterval(t2); };
   }, [fetchBalances, fetchBackendMetrics]);
 
-  const handleSend = async (e) => {
-    e.preventDefault();
+  const [review,setReview] = useState(false);
+  const handleSend = async () => {
+    setReview(false);
     setTxStatus('pending'); setTxError(null); setTxHash(null);
     try {
       const res = await sendTransaction(destination, amount);
@@ -44,97 +80,47 @@ export default function Dashboard() {
     }
   };
 
-  const recentTxs = (transactions || []).slice(0, 5);
-  const scoreVal = Math.max(0, Math.min(800, creditScore || 800));
-  const band = scoreVal >= 720 ? { label: 'Excellent', color: '#10b981' }
-    : scoreVal >= 640 ? { label: 'Good', color: '#34d399' }
-    : scoreVal >= 540 ? { label: 'Fair', color: '#f59e0b' }
-    : scoreVal >= 400 ? { label: 'Poor', color: '#f97316' }
-    : { label: 'Very Poor', color: '#ef4444' };
 
-  return (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-
-      {/* ── Balance Hero ── */}
-      <div style={{ marginBottom: '2.5rem' }}>
-        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: 700, marginBottom: '0.5rem' }}>
-          Your Balance
-        </div>
-        <div style={{ fontSize: '3rem', fontWeight: 800, color: 'var(--text-main)', lineHeight: 1, marginBottom: '0.35rem' }}>
-          {balance ? parseFloat(balance).toFixed(2) : '0.00'}
-          <span style={{ fontSize: '1.25rem', color: 'var(--text-muted)', marginLeft: '0.5rem', fontWeight: 500 }}>XLM</span>
-        </div>
-        <div style={{ fontSize: '0.875rem', color: 'var(--text-muted)' }}>
-          Available to send, lock, or earn with
-        </div>
-      </div>
-
-      {/* ── 3 Primary Actions ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '20px', marginBottom: '2rem' }}>
-        {[
-          { icon: Send,       title: 'Send Money',  desc: 'Send XLM to anyone, anywhere. Settles in seconds.',             cta: 'Send now',      path: '/payment-hub' },
-          { icon: Lock,       title: 'Lock Funds',  desc: 'Secure a payment in escrow. Released only when you confirm.',   cta: 'Lock funds',    path: '/escrow' },
-          { icon: TrendingUp, title: 'Earn Yield',  desc: 'Deposit XLM and earn interest. Fixed deposits up to 15% APY.', cta: 'Start earning', path: '/lending' },
-        ].map((a, i) => (
-          <button
-            key={i}
-            onClick={() => navigate(a.path)}
-            style={{
-              background: '#1C1C1F',
-              border: '1px solid #27272A',
-              borderRadius: '14px',
-              padding: '20px',
-              cursor: 'pointer',
-              textAlign: 'left',
-              transition: 'border-color 0.2s ease',
-              width: '100%',
-            }}
-            onMouseEnter={e => { e.currentTarget.style.borderColor = 'rgba(201,168,87,0.3)'; }}
-            onMouseLeave={e => { e.currentTarget.style.borderColor = '#27272A'; }}
-          >
-            <div style={{ width: 36, height: 36, borderRadius: 8, background: 'rgba(201,168,87,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '0.875rem' }}>
-              <a.icon size={16} color="#C9A857" />
-            </div>
-            <div style={{ fontWeight: 600, fontSize: '0.95rem', color: '#F5F5F5', marginBottom: '0.35rem' }}>{a.title}</div>
-            <p style={{ fontSize: '0.82rem', color: '#A1A1AA', lineHeight: 1.65, marginBottom: '0.875rem' }}>{a.desc}</p>
-            <div style={{ fontSize: '0.8rem', color: '#C9A857', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-              {a.cta} <ArrowRight size={12} />
-            </div>
+  const [hidden,setHidden] = useState(false);
+  const active = loans.filter(l => ['Active','Partial'].includes(l.status)).length;
+  return <>
+    <PageHeading title="Dashboard" action={<Link to="/overview">Portfolio <ArrowUpRight size={16}/></Link>}/>
+    <div className="desk">
+      <div>
+        <section className="cash">
+          <button onClick={()=>setHidden(!hidden)} aria-label={hidden?'Show balance':'Hide balance'}>
+            Wallet balance {hidden?<EyeOff size={17}/>:<Eye size={17}/>}
           </button>
-        ))}
+          <h2>{hidden?'••••••':balance == null?'—':format(balance)} <small>XLM</small></h2>
+          <Link to="/payment-hub">Split or send in bulk <ArrowRight size={16}/></Link>
+        </section>
+        <Outflow transactions={transactions || []}/>
       </div>
-
-      {/* ── Quick Send + Recent ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.6fr', gap: '1.25rem', marginBottom: '2.5rem' }}>
-
-        {/* Quick Send */}
-        <div style={{ background: '#1C1C1F', border: '1px solid #27272A', borderRadius: '14px', padding: '20px', boxShadow: '0 4px 20px rgba(0,0,0,0.3)' }}>
-          <div style={{ fontWeight: 600, fontSize: '1rem', color: '#F5F5F5', marginBottom: '0.35rem' }}>Quick Send</div>
-          <p style={{ fontSize: '0.82rem', color: '#A1A1AA', lineHeight: 1.65, marginBottom: '1.5rem' }}>
-            Send XLM directly to any Stellar wallet address.
-          </p>
-          <form onSubmit={handleSend} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+      <div>
+        <div className="quick">
+          <h2>Send XLM <CornerUpRight size={20}/></h2>
+          <form id="quick-send" onSubmit={event => { event.preventDefault(); setReview(true); }} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
             <div>
-              <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, display: 'block', marginBottom: '0.5rem' }}>
+              <label htmlFor="recipient" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, display: 'block', marginBottom: '0.5rem' }}>
                 Recipient address
               </label>
               <input
-                type="text"
+                id="recipient" type="text"
                 value={destination}
                 onChange={e => setDestination(e.target.value)}
-                placeholder="G..."
+                placeholder="G… Stellar public key"
                 className="form-input mono"
                 required
                 style={{ fontSize: '0.875rem' }}
               />
             </div>
             <div>
-              <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, display: 'block', marginBottom: '0.5rem' }}>
+              <label htmlFor="send-amount" style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, display: 'block', marginBottom: '0.5rem' }}>
                 Amount
               </label>
               <div className="input-wrapper">
                 <input
-                  type="number"
+                  id="send-amount" type="number" min="0.0000001"
                   step="0.0000001"
                   value={amount}
                   onChange={e => setAmount(e.target.value)}
@@ -151,12 +137,21 @@ export default function Dashboard() {
               className="submit-btn"
               style={{ marginTop: '0.25rem' }}
             >
-              {txStatus === 'pending' ? <div className="spinner" /> : <><Send size={15} /> Send Payment</>}
+              {txStatus === 'pending' ? <div className="spinner" /> : <><Send size={15} /> Review payment</>}
             </button>
           </form>
+          <ReviewDialog open={review} onClose={()=>setReview(false)} title="Review payment">
+            <p>Send <strong>{amount} XLM</strong> to</p>
+            <code className="payee">{destination}</code>
+            <p>Check the recipient and fee in your wallet before signing.</p>
+            <div className="review-actions">
+              <button type="button" className="action-btn" onClick={()=>setReview(false)}>Edit</button>
+              <button type="button" className="submit-btn" onClick={handleSend}>Continue to wallet</button>
+            </div>
+          </ReviewDialog>
 
           {txStatus === 'success' && (
-            <div className="tx-status success" style={{ marginTop: '1rem' }}>
+            <div role="status" className="tx-status success" style={{ marginTop: '1rem' }}>
               <div className="status-flex"><CheckCircle2 size={15} /> Payment sent</div>
               <a href={`https://stellar.expert/explorer/testnet/tx/${txHash}`} target="_blank" rel="noreferrer" className="status-link">
                 View on explorer ↗
@@ -164,7 +159,7 @@ export default function Dashboard() {
             </div>
           )}
           {txStatus === 'error' && (
-            <div className="tx-status error" style={{ marginTop: '1rem' }}>
+            <div role="alert" className="tx-status error" style={{ marginTop: '1rem' }}>
               <div className="status-flex start">
                 <AlertCircle size={15} />
                 <div>
@@ -175,138 +170,21 @@ export default function Dashboard() {
             </div>
           )}
         </div>
-
-        {/* Recent Payments */}
-        <div style={{ background: '#1C1C1F', border: '1px solid #27272A', borderRadius: '14px', padding: '20px', boxShadow: '0 4px 20px rgba(0,0,0,0.3)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
-            <div style={{ fontWeight: 700, fontSize: '1rem' }}>Recent Payments</div>
-            <button
-              onClick={() => navigate('/activity')}
-              style={{ fontSize: '0.78rem', color: 'var(--accent-glow)', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 600 }}
-            >
-              View all →
-            </button>
-          </div>
-          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.65, marginBottom: '1.25rem' }}>
-            Your last 5 transactions from this session.
-          </p>
-
-          {recentTxs.length > 0 ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0' }}>
-              {recentTxs.map((tx, i) => (
-                <div key={i} style={{
-                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                  padding: '0.875rem 0',
-                  borderBottom: i < recentTxs.length - 1 ? '1px solid rgba(255,255,255,0.04)' : 'none',
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-                    <div style={{
-                      width: 32, height: 32, borderRadius: 8,
-                      background: tx.status === 'Completed' ? 'rgba(16,185,129,0.12)' : tx.status === 'Failed' ? 'rgba(239,68,68,0.12)' : 'rgba(245,158,11,0.12)',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    }}>
-                      {tx.status === 'Completed'
-                        ? <CheckCircle2 size={14} color="#10b981" />
-                        : tx.status === 'Failed'
-                        ? <AlertCircle size={14} color="#ef4444" />
-                        : <Activity size={14} color="#f59e0b" />
-                      }
-                    </div>
-                    <div>
-                      <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-main)' }}>{tx.type || 'Payment'}</div>
-                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                        {new Date(tx.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                      </div>
-                    </div>
-                  </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '0.9rem', fontWeight: 700, color: 'var(--text-main)' }}>{tx.amount}</div>
-                    <div style={{ fontSize: '0.72rem', color: tx.status === 'Completed' ? '#10b981' : tx.status === 'Failed' ? '#ef4444' : '#f59e0b', fontWeight: 600 }}>
-                      {tx.status}
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div style={{ textAlign: 'center', padding: '2.5rem 1rem' }}>
-              <div style={{ fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-main)', marginBottom: '0.5rem' }}>
-                No payments yet
-              </div>
-              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.65, marginBottom: '1.25rem' }}>
-                Send your first payment using the form on the left, or use the full Payment Hub for split routing.
-              </p>
-              <button
-                onClick={() => navigate('/payment-hub')}
-                style={{ fontSize: '0.82rem', color: 'var(--accent-glow)', background: 'none', border: '1px solid rgba(168,85,247,0.25)', borderRadius: '0.5rem', padding: '0.5rem 1rem', cursor: 'pointer', fontWeight: 600 }}
-              >
-                Go to Payment Hub →
-              </button>
-            </div>
-          )}
+        <div className="account-links">
+          <Link to="/lending?tab=borrow">Active loans <b>{active} <ArrowUpRight size={16}/></b></Link>
+          <Link to="/credit-score">Credit score <b>{creditScore ?? '—'} <ArrowUpRight size={16}/></b></Link>
         </div>
       </div>
-
-      {/* ── Credit Score + Earn teaser ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.25rem' }}>
-
-        {/* Credit score */}
-        <div
-          style={{ background: '#1C1C1F', border: '1px solid #27272A', borderRadius: '14px', padding: '20px', boxShadow: '0 4px 20px rgba(0,0,0,0.3)', cursor: 'pointer' }}
-          onClick={() => navigate('/credit-score')}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
-            <div>
-              <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: '0.25rem' }}>Your Credit Score</div>
-              <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.65 }}>
-                Affects your borrowing rate. Repay loans on time to improve it.
-              </p>
-            </div>
-            <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: '1rem' }}>
-              <div style={{ fontSize: '2rem', fontWeight: 800, color: band.color, lineHeight: 1 }}>{scoreVal}</div>
-              <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>/ 800</div>
-            </div>
-          </div>
-          <div style={{ height: '6px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', overflow: 'hidden', marginBottom: '0.5rem' }}>
-            <motion.div
-              initial={{ width: 0 }}
-              animate={{ width: `${(scoreVal / 800) * 100}%` }}
-              transition={{ duration: 0.8 }}
-              style={{ height: '100%', background: band.color, borderRadius: '999px' }}
-            />
-          </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '0.78rem', padding: '0.2rem 0.65rem', borderRadius: '999px', background: `${band.color}18`, color: band.color, fontWeight: 700 }}>{band.label}</span>
-            <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>View breakdown →</span>
-          </div>
-        </div>
-
-        {/* Earn teaser */}
-        <div
-          style={{ background: '#1C1C1F', border: '1px solid #27272A', borderRadius: '14px', padding: '20px', boxShadow: '0 4px 20px rgba(0,0,0,0.3)', cursor: 'pointer' }}
-          onClick={() => navigate('/lending')}
-        >
-          <div style={{ fontWeight: 700, fontSize: '1rem', marginBottom: '0.25rem' }}>Earn on your XLM</div>
-          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', lineHeight: 1.65, marginBottom: '1.25rem' }}>
-            Your XLM is sitting idle. Deposit it into the lending pool and start earning interest today. No lock-up — withdraw anytime.
-          </p>
-          <div style={{ display: 'flex', gap: '1rem', marginBottom: '1.25rem' }}>
-            {[
-              { label: 'Variable APY', value: 'Up to 8%',  color: '#22C55E' },
-              { label: 'Fixed Deposit', value: 'Up to 15%', color: '#22C55E' },
-            ].map((r, i) => (
-              <div key={i} style={{ flex: 1, background: 'rgba(0,0,0,0.25)', border: '1px solid #27272A', borderRadius: '8px', padding: '0.875rem' }}>
-                <div style={{ fontSize: '0.68rem', color: '#71717A', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 700, marginBottom: '0.25rem' }}>{r.label}</div>
-                <div style={{ fontSize: '1.05rem', fontWeight: 600, color: r.color }}>{r.value}</div>
-              </div>
-            ))}
-          </div>
-          <div style={{ fontSize: '0.82rem', color: '#C9A857', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-            Start earning <ArrowRight size={13} />
-          </div>
-        </div>
-      </div>
-
-    </motion.div>
-  );
+    </div>
+    <section className="recent">
+      <div className="line"><h2>Recent activity</h2><Link to="/activity">View all <ArrowRight size={15}/></Link></div>
+      {!transactions?.length && <p>Your latest wallet actions will appear here.</p>}
+      {transactions?.slice(0,5).map((tx,i)=>{
+        const Icon = tx.type==='Bulk Payout'?Layers:tx.type==='Routed Payment'?Split:ArrowUpRight;
+        return <div className="entry" key={tx.hash || i}><Icon size={18}/><strong>{tx.type}</strong>
+          <time>{new Date(tx.time).toLocaleDateString(undefined,{month:'short',day:'numeric'})}</time>
+          <small><Status>{tx.status}</Status></small><b>{tx.amount}</b></div>;
+      })}
+    </section>
+  </>;
 }

@@ -7,10 +7,13 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
+    "model": "vite --config model.config.js --mode model --host 127.0.0.1 --port 5174",
+    "diagnostics": "vite --mode diagnostics --host 127.0.0.1 --port 5175",
     "clean": "rm -rf dist",
     "test": "vitest run"
   },
   "dependencies": {
+    "@base-ui/react": "^1.9.0",
     "@creit.tech/stellar-wallets-kit": "^2.0.1",
     "@google/genai": "^1.29.0",
     "@react-three/drei": "^10.7.7",
@@ -28,6 +31,7 @@
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.13.1",
     "recharts": "^3.8.1",
+    "sonner": "^2.0.8",
     "tailwind-merge": "^3.5.0",
     "three": "^0.183.2",
     "vite": "^6.2.0",

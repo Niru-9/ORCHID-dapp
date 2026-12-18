@@ -1,0 +1,30 @@
+.welcome .docs-link { padding:10px 16px; border-radius:24px; background:#c3a4fa10; color:#decaff; border:1px solid #cbb3ff38; font-weight:600; }
+.welcome .docs-link:hover { background:#c3a4fa22; }
+.welcome .public-end { padding:28px 0; font-size:14px; }
+.welcome .guide-link { margin-top:16px; color:#d3baff; font-size:15px; }
+.welcome:has(.manual) { background:radial-gradient(ellipse 75% 380px at 83% 0,#281c3e,transparent),#0c0b12; }
+.manual-title { padding:clamp(42px,6vw,84px) 0; border-bottom:1px solid #ffffff20; }
+.manual-title svg { color:#c6a6ff; }
+.manual-title h1 { font-size:clamp(32px,5vw,68px); letter-spacing:-.055em; font-weight:550; margin:12px 0; line-height:1.18; }
+.manual-title p,.manual article { color:#c6c1d2; font-size:clamp(15px,1.35vw,17px); line-height:1.8; }
+.manual-layout { display:grid; grid-template-columns:minmax(225px,30%) minmax(0,700px); gap:6%; align-items:start; padding:44px 0 76px; }
+.welcome .manual-layout nav { display:grid; gap:4px; position:sticky; top:28px; justify-content:stretch; }
+.welcome .manual-layout nav a { padding:10px; gap:16px; border-radius:8px; }
+.welcome .manual-layout nav a span { font-size:12px; color:#a99ebd; font-variant-numeric:tabular-nums; }
+.welcome .manual-layout nav a[aria-current] { background:#c4a4ff14; color:#e2ceff; }
+.manual article section { scroll-margin-top:32px; margin-bottom:40px; padding-bottom:40px; border-bottom:1px solid #ffffff20; }
+.manual article h2,.manual article h3,.manual b { color:#f7f4ff; font-weight:600; }
+.manual article h2 { font-size:clamp(26px,3vw,36px); letter-spacing:-.045em; line-height:1.25; }
+.manual article h3 { font-size:19px; margin-top:25px; letter-spacing:-.02em; }
+.manual article p,.manual article li { margin:14px 0; }
+.manual article ol { padding-left:22px; }
+.manual article li::marker,.manual article a { color:#ceb1ff; }
+.manual article aside { padding:12px 20px; border-left:2px solid #bf9aff; background:#c4a4ff0a; margin:24px 0; }
+.manual article a { font-size:14px; margin-top:8px; }
+@media(max-width:850px) {
+ .welcome .docs-link { margin-left:auto; font-size:14px; padding:8px 13px; }
+ .manual-layout { display:block; padding:18px 0 44px; }
+ .welcome .manual-layout nav { position:static; grid-template-columns:repeat(auto-fit,minmax(208px,1fr)); border-bottom:1px solid #ffffff20; padding-bottom:20px; margin-bottom:32px; }
+ .welcome .manual-layout nav a { padding:8px 0; }
+ .welcome .manual-layout nav a[aria-current] { background:none; }
+}

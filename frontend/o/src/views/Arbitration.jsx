@@ -1,3 +1,4 @@
+import { Switcher, Metrics } from '../components/Workspace';
 /**
  * Arbitration.jsx — Arbitration Panel View
  *
@@ -588,14 +589,12 @@ export default function Arbitration() {
       <div className="view-header">
         <div>
           <div className="section-label">Human Arbitration</div>
-          <h2 className="view-title">Arbitration Panel</h2>
-          <p className="view-subtitle">
-            Disputes are resolved by human arbitrators. The contract enforces the majority vote — no single party controls the outcome.
-          </p>
+          <h2 className="view-title">Arbitration</h2>
+          <p className="view-subtitle">Review assigned cases, cast votes and manage your stake.</p>
         </div>
         {isRegistered && (
           <div style={{ background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.2)', borderRadius: '10px', padding: '0.75rem 1.25rem', textAlign: 'right', flexShrink: 0 }}>
-            <div style={{ fontSize: '0.68rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700 }}>Your Stake</div>
+            <div style={{ fontSize: '0.68rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700 }}>Your Stake</div>
             <div style={{ fontSize: '1.3rem', fontWeight: 700, color: '#4ade80' }}>{fmtXlm(myStake)} XLM</div>
             {myReputation !== null && (
               <div style={{ fontSize: '0.72rem', color: myReputation >= 0 ? '#4ade80' : '#f87171', marginTop: '0.2rem' }}>
@@ -616,11 +615,11 @@ export default function Arbitration() {
                                 myUserStats.reliability_score === 'LOW' ? 'rgba(239,68,68,0.15)' : 'rgba(113,113,122,0.15)',
                     color: myUserStats.reliability_score === 'HIGH' ? '#4ade80' : 
                            myUserStats.reliability_score === 'MEDIUM' ? '#f59e0b' :
-                           myUserStats.reliability_score === 'LOW' ? '#f87171' : '#71717a',
+                           myUserStats.reliability_score === 'LOW' ? '#f87171' : '#aaa4ba',
                   }}>
                     {myUserStats.reliability_score}
                   </span>
-                  <span style={{ fontSize: '0.7rem', color: '#71717a' }}>
+                  <span style={{ fontSize: '0.7rem', color: '#aaa4ba' }}>
                     {myUserStats.successful_resolutions}/{myUserStats.total_intents} ({Math.round(myUserStats.success_rate * 100)}%)
                   </span>
                 </div>
@@ -645,24 +644,7 @@ export default function Arbitration() {
         )}
       </div>
 
-      {/* ── Stats row ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem', marginBottom: '2rem' }}>
-        {[
-          { icon: Gavel,       label: 'Open Disputes',    value: allDisputed.length,  color: '#f87171' },
-          { icon: Scale,       label: 'My Queue',         value: myQueue.length,      color: '#eab308' },
-          { icon: Users,       label: 'Registered Arbiters', value: allArbiters.length, color: '#60a5fa' },
-          { icon: ShieldCheck, label: 'My Stake',         value: isRegistered ? `${fmtXlm(myStake)} XLM` : 'Not registered', color: isRegistered ? '#4ade80' : '#71717a' },
-        ].map((s, i) => (
-          <div key={i} style={{ background: '#1C1C1F', border: '1px solid #27272A', borderRadius: '12px', padding: '1.25rem' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
-              <s.icon size={14} color={s.color} />
-              <span style={{ fontSize: '0.68rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700 }}>{s.label}</span>
-            </div>
-            <div style={{ fontSize: '1.4rem', fontWeight: 700, color: s.color }}>{s.value}</div>
-          </div>
-        ))}
-      </div>
-
+      <Metrics items={[[ 'Open disputes',allDisputed.length],['Assigned to me',myQueue.length],['Arbiters',allArbiters.length],['Staked',isRegistered ? fmtXlm(myStake)+' XLM' : '—']]}/>
       {/* ── Last reward banner ── */}
       {lastReward && (
         <div style={{ background: lastReward.summaryUnavailable ? 'rgba(245,158,11,0.08)' : 'rgba(34,197,94,0.08)', border: lastReward.summaryUnavailable ? '1px solid rgba(245,158,11,0.25)' : '1px solid rgba(34,197,94,0.25)', borderRadius: '10px', padding: '0.875rem 1.25rem', marginBottom: '1.5rem' }}>
@@ -686,61 +668,36 @@ export default function Arbitration() {
                     <span style={{ fontSize: '1.25rem', fontWeight: 700, color: '#4ade80' }}>{fmtXlm(lastReward.amount)} XLM</span>
                   </div>
                   {/* Resolution details grid */}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.35rem 1.5rem', fontSize: '0.75rem', color: '#71717a', marginTop: '0.25rem' }}>
-                    <div><span style={{ color: '#a1a1aa', fontWeight: 600 }}>Outcome: </span>{lastReward.outcome}</div>
-                    <div><span style={{ color: '#a1a1aa', fontWeight: 600 }}>Total Pool: </span>{fmtXlm(lastReward.totalPool)} XLM</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.35rem 1.5rem', fontSize: '0.75rem', color: '#aaa4ba', marginTop: '0.25rem' }}>
+                    <div><span style={{ color: '#bdb7cc', fontWeight: 600 }}>Outcome: </span>{lastReward.outcome}</div>
+                    <div><span style={{ color: '#bdb7cc', fontWeight: 600 }}>Total Pool: </span>{fmtXlm(lastReward.totalPool)} XLM</div>
                     <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.7rem' }}>
-                      <span style={{ color: '#a1a1aa', fontWeight: 600, fontFamily: 'inherit' }}>Resolved by: </span>
+                      <span style={{ color: '#bdb7cc', fontWeight: 600, fontFamily: 'inherit' }}>Resolved by: </span>
                       {fmtAddr(lastReward.resolver)}
                     </div>
-                    <div><span style={{ color: '#a1a1aa', fontWeight: 600 }}>Total Slashed: </span>{fmtXlm(lastReward.totalSlashed)} XLM</div>
+                    <div><span style={{ color: '#bdb7cc', fontWeight: 600 }}>Total Slashed: </span>{fmtXlm(lastReward.totalSlashed)} XLM</div>
                   </div>
                 </div>
               )}
             </div>
-            <button onClick={() => setLastReward(null)} style={{ background: 'none', border: 'none', color: '#71717a', cursor: 'pointer', fontSize: '1.2rem', lineHeight: 1, padding: 0, flexShrink: 0 }}>×</button>
+            <button onClick={() => setLastReward(null)} style={{ background: 'none', border: 'none', color: '#aaa4ba', cursor: 'pointer', fontSize: '1.2rem', lineHeight: 1, padding: 0, flexShrink: 0 }}>×</button>
           </div>
         </div>
       )}
 
-      {/* ── Tabs ── */}
-      <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '2rem', borderBottom: '1px solid #27272A' }}>
-        {[
-          ['queue',    'My Vote Queue',    myQueue.length],
-          ['all',      'All Disputes',     allDisputed.length],
-          ['register', 'Register / Stake', null],
-          ['arbiters', 'Arbiter Registry', allArbiters.length],
-          ['system',   'System Health',    null],
-        ].map(([id, label, count]) => (
-          <button key={id} onClick={() => setTab(id)} style={{
-            padding: '0.75rem 1rem', background: 'none', border: 'none', cursor: 'pointer',
-            fontWeight: 500, fontSize: '0.875rem',
-            color: tab === id ? '#C9A857' : '#71717a',
-            borderBottom: tab === id ? '2px solid #C9A857' : '2px solid transparent',
-            display: 'flex', alignItems: 'center', gap: '0.4rem',
-          }}>
-            {label}
-            {count !== null && count > 0 && (
-              <span style={{ background: tab === id ? 'rgba(201,168,87,0.15)' : 'rgba(113,113,122,0.15)', color: tab === id ? '#C9A857' : '#71717a', borderRadius: '999px', padding: '0.1rem 0.45rem', fontSize: '0.68rem', fontWeight: 700 }}>
-                {count}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-
+      <Switcher label="Arbitration" items={[[ 'queue','My queue'],['all','Disputes'],['register','Stake'],['arbiters','Registry'],['system','Health']]} value={tab} onChange={setTab}/>
       {/* ── MY VOTE QUEUE ── */}
       {tab === 'queue' && (
         <div>
-          {loading && <div style={{ color: '#71717a', fontSize: '0.85rem', marginBottom: '1rem' }}>Syncing from chain...</div>}
-          {!isRegistered && (
-            <div style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.2)', borderRadius: '10px', padding: '1rem 1.25rem', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-              <AlertTriangle size={16} color="#f59e0b" />
-              <span style={{ fontSize: '0.85rem', color: '#fbbf24' }}>You are not registered as an arbiter. Go to "Register / Stake" to join the panel.</span>
+          {loading && <div style={{ color: '#aaa4ba', fontSize: '0.85rem', marginBottom: '1rem' }}>Syncing from chain...</div>}
+          {!loading && !isRegistered && (
+            <div className="join-panel">
+              <span>Register as an arbiter to review disputes.</span>
+              <button onClick={()=>setTab('register')}>View staking requirements →</button>
             </div>
           )}
           {myQueue.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '3rem', color: '#71717a' }}>
+            <div style={{ textAlign: 'center', padding: '3rem', color: '#aaa4ba' }}>
               <Scale size={32} style={{ margin: '0 auto 1rem', opacity: 0.3 }} />
               <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>No disputes in your queue</div>
               <div style={{ fontSize: '0.82rem' }}>You will appear here when the protocol assigns you to a dispute based on your stake, reputation, and randomness.</div>
@@ -755,9 +712,9 @@ export default function Arbitration() {
       {/* ── ALL DISPUTES ── */}
       {tab === 'all' && (
         <div>
-          {loading && <div style={{ color: '#71717a', fontSize: '0.85rem', marginBottom: '1rem' }}>Syncing from chain...</div>}
+          {loading && <div style={{ color: '#aaa4ba', fontSize: '0.85rem', marginBottom: '1rem' }}>Syncing from chain...</div>}
           {allDisputed.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '3rem', color: '#71717a' }}>
+            <div style={{ textAlign: 'center', padding: '3rem', color: '#aaa4ba' }}>
               <CheckCircle2 size={32} style={{ margin: '0 auto 1rem', opacity: 0.3 }} />
               <div style={{ fontWeight: 600 }}>No open disputes</div>
             </div>
@@ -774,19 +731,19 @@ export default function Arbitration() {
         <div className="grid-2">
           <div className="card">
             <h3 className="card-title">{isRegistered ? 'Add More Stake' : 'Register as Arbiter'}</h3>
-            <p style={{ fontSize: '0.85rem', color: '#71717a', marginBottom: '1.5rem', lineHeight: 1.7 }}>
+            <p style={{ fontSize: '0.85rem', color: '#aaa4ba', marginBottom: '1.5rem', lineHeight: 1.7 }}>
               Stake XLM to join the arbiter pool. The protocol assigns arbitrators based on stake, reputation, and randomness — you cannot be hand-picked. Selection is probabilistic and cannot be influenced by users. Pool capped at 75 arbiters. Max 25% stake concentration per arbiter.
             </p>
             {isRegistered && (
               <div style={{ background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.2)', borderRadius: '8px', padding: '0.875rem', marginBottom: '1.5rem' }}>
-                <div style={{ fontSize: '0.7rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700 }}>Current Stake</div>
+                <div style={{ fontSize: '0.7rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700 }}>Current Stake</div>
                 <div style={{ fontSize: '1.5rem', fontWeight: 700, color: '#4ade80', marginTop: '0.25rem' }}>{fmtXlm(myStake)} XLM</div>
               </div>
             )}
-            <div style={{ background: 'rgba(201,168,87,0.06)', border: '1px solid rgba(201,168,87,0.15)', borderRadius: '8px', padding: '0.875rem', marginBottom: '1.5rem' }}>
-              <div style={{ fontSize: '0.7rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700 }}>Minimum Stake</div>
-              <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#C9A857', marginTop: '0.25rem' }}>500 XLM</div>
-              <div style={{ fontSize: '0.72rem', color: '#71717a', marginTop: '0.2rem' }}>5,000,000,000 stroops — must exceed expected dispute gain</div>
+            <div style={{ background: 'rgba(184,143,255,0.06)', border: '1px solid rgba(184,143,255,0.15)', borderRadius: '8px', padding: '0.875rem', marginBottom: '1.5rem' }}>
+              <div style={{ fontSize: '0.7rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700 }}>Minimum Stake</div>
+              <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#c4a4ff', marginTop: '0.25rem' }}>500 XLM</div>
+              <div style={{ fontSize: '0.72rem', color: '#aaa4ba', marginTop: '0.2rem' }}>5,000,000,000 stroops — must exceed expected dispute gain</div>
             </div>
             <form onSubmit={handleRegister} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
@@ -801,16 +758,16 @@ export default function Arbitration() {
 
             {/* Unstake section — only shown if registered */}
             {isRegistered && (
-              <div style={{ marginTop: '1.5rem', borderTop: '1px solid #27272A', paddingTop: '1.25rem' }}>
-                <div style={{ fontSize: '0.72rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.75rem' }}>Unstake</div>
+              <div style={{ marginTop: '1.5rem', borderTop: '1px solid #332f40', paddingTop: '1.25rem' }}>
+                <div style={{ fontSize: '0.72rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.75rem' }}>Unstake</div>
                 {myStats && (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', marginBottom: '1rem' }}>
                     <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: '8px', padding: '0.75rem' }}>
-                      <div style={{ fontSize: '0.65rem', color: '#71717a', fontWeight: 700 }}>ASSIGNED</div>
+                      <div style={{ fontSize: '0.65rem', color: '#aaa4ba', fontWeight: 700 }}>ASSIGNED</div>
                       <div style={{ fontSize: '1.1rem', fontWeight: 700, color: '#F5F5F5' }}>{myStats.total}</div>
                     </div>
                     <div style={{ background: 'rgba(0,0,0,0.2)', borderRadius: '8px', padding: '0.75rem' }}>
-                      <div style={{ fontSize: '0.65rem', color: '#71717a', fontWeight: 700 }}>MISSED</div>
+                      <div style={{ fontSize: '0.65rem', color: '#aaa4ba', fontWeight: 700 }}>MISSED</div>
                       <div style={{ fontSize: '1.1rem', fontWeight: 700, color: myStats.missed > 0 ? '#f87171' : '#4ade80' }}>{myStats.missed}</div>
                     </div>
                   </div>
@@ -828,7 +785,7 @@ export default function Arbitration() {
                   </div>
                 ) : (
                   <div>
-                    <div style={{ fontSize: '0.75rem', color: '#71717a', marginBottom: '0.75rem', lineHeight: 1.6 }}>
+                    <div style={{ fontSize: '0.75rem', color: '#aaa4ba', marginBottom: '0.75rem', lineHeight: 1.6 }}>
                       7-day cooldown required. Prevents stake withdrawal during active dispute assignment.
                     </div>
                     <button className="action-btn" disabled={unstaking}
@@ -852,22 +809,22 @@ export default function Arbitration() {
                 ['05', 'Unstake with cooldown', '7-day cooldown on unstaking. Prevents stake withdrawal immediately after dispute assignment.'],
               ].map(([step, title, desc]) => (
                 <div key={step} style={{ display: 'flex', gap: '1rem' }}>
-                  <div style={{ fontSize: '0.65rem', color: '#C9A857', fontWeight: 700, minWidth: '2.5rem', paddingTop: '0.1rem' }}>STEP {step}</div>
+                  <div style={{ fontSize: '0.65rem', color: '#c4a4ff', fontWeight: 700, minWidth: '2.5rem', paddingTop: '0.1rem' }}>STEP {step}</div>
                   <div>
                     <div style={{ fontWeight: 600, fontSize: '0.875rem', marginBottom: '0.25rem' }}>{title}</div>
-                    <div style={{ fontSize: '0.8rem', color: '#71717a', lineHeight: 1.6 }}>{desc}</div>
+                    <div style={{ fontSize: '0.8rem', color: '#aaa4ba', lineHeight: 1.6 }}>{desc}</div>
                   </div>
                 </div>
               ))}
             </div>
 
             {/* Mode A / Mode B explanation */}
-            <div style={{ marginTop: '1.75rem', borderTop: '1px solid #27272A', paddingTop: '1.25rem' }}>
-              <div style={{ fontSize: '0.7rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700, marginBottom: '1rem' }}>Escrow Modes</div>
+            <div style={{ marginTop: '1.75rem', borderTop: '1px solid #332f40', paddingTop: '1.25rem' }}>
+              <div style={{ fontSize: '0.7rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700, marginBottom: '1rem' }}>Escrow Modes</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                 <div style={{ background: 'rgba(96,165,250,0.06)', border: '1px solid rgba(96,165,250,0.15)', borderRadius: '8px', padding: '0.875rem' }}>
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#60a5fa', marginBottom: '0.5rem' }}>MODE A — Trust-Minimized</div>
-                  <div style={{ fontSize: '0.75rem', color: '#71717a', lineHeight: 1.6 }}>
+                  <div style={{ fontSize: '0.75rem', color: '#aaa4ba', lineHeight: 1.6 }}>
                     No arbitration. Direct settlement only.<br />
                     Buyer confirms or cancels.<br />
                     Max escrow: 500 XLM.<br />
@@ -876,7 +833,7 @@ export default function Arbitration() {
                 </div>
                 <div style={{ background: 'rgba(168,85,247,0.06)', border: '1px solid rgba(168,85,247,0.15)', borderRadius: '8px', padding: '0.875rem' }}>
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#a855f7', marginBottom: '0.5rem' }}>MODE B — Arbitration</div>
-                  <div style={{ fontSize: '0.75rem', color: '#71717a', lineHeight: 1.6 }}>
+                  <div style={{ fontSize: '0.75rem', color: '#aaa4ba', lineHeight: 1.6 }}>
                     Panel assigned at dispute time.<br />
                     Arbiters vote Release or Refund.<br />
                     resolve_dispute executes atomically.<br />
@@ -894,13 +851,13 @@ export default function Arbitration() {
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
             <h3 className="card-title" style={{ margin: 0 }}>Registered Arbiters</h3>
-            <span style={{ fontSize: '0.75rem', color: '#71717a' }}>{allArbiters.length} registered</span>
+            <span style={{ fontSize: '0.75rem', color: '#aaa4ba' }}>{allArbiters.length} registered</span>
           </div>
-          <p style={{ fontSize: '0.82rem', color: '#71717a', marginBottom: '1.25rem', lineHeight: 1.6 }}>
+          <p style={{ fontSize: '0.82rem', color: '#aaa4ba', marginBottom: '1.25rem', lineHeight: 1.6 }}>
             These addresses have staked XLM and are eligible to be selected as arbitrators. Copy an address to use it when creating an escrow.
           </p>
           {allArbiters.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '2rem', color: '#71717a', fontSize: '0.85rem' }}>
+            <div style={{ textAlign: 'center', padding: '2rem', color: '#aaa4ba', fontSize: '0.85rem' }}>
               No arbiters registered yet. Be the first.
             </div>
           ) : (
@@ -910,7 +867,7 @@ export default function Arbitration() {
                 <tbody>
                   {allArbiters.map((arb, i) => (
                     <tr key={i}>
-                      <td style={{ color: '#71717a', fontSize: '0.8rem' }}>{i + 1}</td>
+                      <td style={{ color: '#aaa4ba', fontSize: '0.8rem' }}>{i + 1}</td>
                       <td style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.78rem' }}>{arb}</td>
                       <td>
                         <button className="action-btn" style={{ fontSize: '0.7rem', padding: '0.3rem 0.6rem' }}
@@ -939,7 +896,7 @@ export default function Arbitration() {
 
         return (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
-            {loading && <div style={{ color: '#71717a', fontSize: '0.85rem' }}>Syncing from chain...</div>}
+            {loading && <div style={{ color: '#aaa4ba', fontSize: '0.85rem' }}>Syncing from chain...</div>}
 
             {/* Paused banner */}
             {isPaused && (
@@ -957,10 +914,10 @@ export default function Arbitration() {
                 { label: 'Active Disputes',   value: dispCount ?? '—', color: '#f87171', icon: Gavel },
                 { label: 'System Status',     value: isPaused === null ? '—' : isPaused ? 'PAUSED' : 'ACTIVE', color: isPaused ? '#f87171' : '#4ade80', icon: Activity },
               ].map((s, i) => (
-                <div key={i} style={{ background: '#1C1C1F', border: '1px solid #27272A', borderRadius: '12px', padding: '1.25rem' }}>
+                <div key={i} style={{ background: '#191722', border: '1px solid #332f40', borderRadius: '12px', padding: '1.25rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.5rem' }}>
                     <s.icon size={14} color={s.color} />
-                    <span style={{ fontSize: '0.68rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700 }}>{s.label}</span>
+                    <span style={{ fontSize: '0.68rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700 }}>{s.label}</span>
                   </div>
                   <div style={{ fontSize: '1.4rem', fontWeight: 700, color: s.color }}>{s.value}</div>
                 </div>
@@ -970,13 +927,13 @@ export default function Arbitration() {
             {/* Spike monitor */}
             <div className="card">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '1rem' }}>
-                <Activity size={15} color={spikeWarn ? '#f59e0b' : '#71717a'} />
+                <Activity size={15} color={spikeWarn ? '#f59e0b' : '#aaa4ba'} />
                 <span style={{ fontWeight: 600, fontSize: '0.875rem' }}>Dispute Spike Monitor</span>
                 {spikeWarn && (
                   <span style={{ background: 'rgba(245,158,11,0.12)', color: '#f59e0b', borderRadius: '999px', padding: '0.1rem 0.5rem', fontSize: '0.65rem', fontWeight: 700 }}>WARNING</span>
                 )}
               </div>
-              <div style={{ fontSize: '0.8rem', color: '#71717a', marginBottom: '1rem', lineHeight: 1.6 }}>
+              <div style={{ fontSize: '0.8rem', color: '#aaa4ba', marginBottom: '1rem', lineHeight: 1.6 }}>
                 Contract auto-pauses if {SPIKE_LIMIT} disputes occur within 1 hour. Current window: {spikeCount ?? '—'} / {SPIKE_LIMIT}.
               </div>
               {/* Progress bar */}
@@ -990,19 +947,19 @@ export default function Arbitration() {
                 }} />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.4rem' }}>
-                <span style={{ fontSize: '0.68rem', color: '#71717a' }}>0</span>
-                <span style={{ fontSize: '0.68rem', color: spikeWarn ? '#f59e0b' : '#71717a' }}>{spikeCount ?? 0} disputes this hour</span>
-                <span style={{ fontSize: '0.68rem', color: '#71717a' }}>{SPIKE_LIMIT} (limit)</span>
+                <span style={{ fontSize: '0.68rem', color: '#aaa4ba' }}>0</span>
+                <span style={{ fontSize: '0.68rem', color: spikeWarn ? '#f59e0b' : '#aaa4ba' }}>{spikeCount ?? 0} disputes this hour</span>
+                <span style={{ fontSize: '0.68rem', color: '#aaa4ba' }}>{SPIKE_LIMIT} (limit)</span>
               </div>
             </div>
 
             {/* Execution model explanation */}
             <div className="card">
-              <div style={{ fontSize: '0.7rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700, marginBottom: '1rem' }}>Execution Model</div>
+              <div style={{ fontSize: '0.7rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700, marginBottom: '1rem' }}>Execution Model</div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
                 <div style={{ background: 'rgba(96,165,250,0.06)', border: '1px solid rgba(96,165,250,0.15)', borderRadius: '8px', padding: '0.875rem' }}>
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#60a5fa', marginBottom: '0.5rem' }}>MODE A — Trust-Minimized</div>
-                  <div style={{ fontSize: '0.75rem', color: '#71717a', lineHeight: 1.7 }}>
+                  <div style={{ fontSize: '0.75rem', color: '#aaa4ba', lineHeight: 1.7 }}>
                     No arbitration. Direct settlement only.<br />
                     Buyer confirms or cancels before deadline.<br />
                     Max escrow: 500 XLM.<br />
@@ -1011,7 +968,7 @@ export default function Arbitration() {
                 </div>
                 <div style={{ background: 'rgba(168,85,247,0.06)', border: '1px solid rgba(168,85,247,0.15)', borderRadius: '8px', padding: '0.875rem' }}>
                   <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#a855f7', marginBottom: '0.5rem' }}>MODE B — Arbitration</div>
-                  <div style={{ fontSize: '0.75rem', color: '#71717a', lineHeight: 1.7 }}>
+                  <div style={{ fontSize: '0.75rem', color: '#aaa4ba', lineHeight: 1.7 }}>
                     Panel assigned at dispute time.<br />
                     Arbiters vote Release or Refund.<br />
                     resolve_dispute executes atomically.<br />
@@ -1020,9 +977,9 @@ export default function Arbitration() {
                   </div>
                 </div>
               </div>
-              <div style={{ marginTop: '1rem', background: 'rgba(201,168,87,0.06)', border: '1px solid rgba(201,168,87,0.15)', borderRadius: '8px', padding: '0.875rem' }}>
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#C9A857', marginBottom: '0.4rem' }}>Resolver Incentive</div>
-                <div style={{ fontSize: '0.75rem', color: '#71717a', lineHeight: 1.6 }}>
+              <div style={{ marginTop: '1rem', background: 'rgba(184,143,255,0.06)', border: '1px solid rgba(184,143,255,0.15)', borderRadius: '8px', padding: '0.875rem' }}>
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#c4a4ff', marginBottom: '0.4rem' }}>Resolver Incentive</div>
+                <div style={{ fontSize: '0.75rem', color: '#aaa4ba', lineHeight: 1.6 }}>
                   Anyone can call resolve_dispute and earn a reward: max(5% of fee pool, 0.05 XLM minimum), capped at the pool balance. Reward comes only from the fee/slash pool — no inflation, escrow principal is never touched.
                 </div>
               </div>
@@ -1095,18 +1052,18 @@ function DisputeCard({ e, address, processingId, cooldownIds, intentMap, onVote,
   }[compLevel];
   const fmtXlm = (s) => (Number(s) / 1e7).toFixed(4);
   return (
-    <div style={{ background: '#1C1C1F', border: '1px solid rgba(239,68,68,0.2)', borderRadius: '12px', padding: '1.5rem' }}>
+    <div style={{ background: '#191722', border: '1px solid rgba(239,68,68,0.2)', borderRadius: '12px', padding: '1.5rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
           <Gavel size={16} color="#f87171" />
-          <span style={{ fontFamily: 'JetBrains Mono, monospace', fontWeight: 700, color: '#C9A857' }}>Escrow #{e.escrow_id}</span>
+          <span style={{ fontFamily: 'JetBrains Mono, monospace', fontWeight: 700, color: '#c4a4ff' }}>Escrow #{e.escrow_id}</span>
           {isMyEscrow && (
-            <span style={{ background: 'rgba(201,168,87,0.12)', color: '#C9A857', borderRadius: '999px', padding: '0.15rem 0.5rem', fontSize: '0.65rem', fontWeight: 700 }}>YOUR PANEL</span>
+            <span style={{ background: 'rgba(184,143,255,0.12)', color: '#c4a4ff', borderRadius: '999px', padding: '0.15rem 0.5rem', fontSize: '0.65rem', fontWeight: 700 }}>YOUR PANEL</span>
           )}
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <Clock size={13} color="#71717a" />
-          <span style={{ fontSize: '0.78rem', color: canForce ? '#ef4444' : '#71717a' }}>
+          <Clock size={13} color="#aaa4ba" />
+          <span style={{ fontSize: '0.78rem', color: canForce ? '#ef4444' : '#aaa4ba' }}>
             {canForce ? 'Deadline passed' : `Deadline: ${fmtDeadline(e.dispute_deadline)}`}
           </span>
         </div>
@@ -1115,11 +1072,11 @@ function DisputeCard({ e, address, processingId, cooldownIds, intentMap, onVote,
       {/* Parties */}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
         <div style={{ background: 'rgba(59,130,246,0.06)', borderRadius: '8px', padding: '0.75rem' }}>
-          <div style={{ fontSize: '0.65rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.25rem' }}>Buyer</div>
+          <div style={{ fontSize: '0.65rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.25rem' }}>Buyer</div>
           <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.78rem', color: '#60a5fa' }}>{fmtAddr(e.buyer)}</div>
         </div>
         <div style={{ background: 'rgba(34,197,94,0.06)', borderRadius: '8px', padding: '0.75rem' }}>
-          <div style={{ fontSize: '0.65rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.25rem' }}>Seller</div>
+          <div style={{ fontSize: '0.65rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.25rem' }}>Seller</div>
           <div style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.78rem', color: '#4ade80' }}>{fmtAddr(e.seller)}</div>
         </div>
       </div>
@@ -1127,11 +1084,11 @@ function DisputeCard({ e, address, processingId, cooldownIds, intentMap, onVote,
       {/* Amount + vote tally */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
         <div>
-          <div style={{ fontSize: '0.68rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700 }}>Amount at stake</div>
+          <div style={{ fontSize: '0.68rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700 }}>Amount at stake</div>
           <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#F5F5F5' }}>{fmtXlm(e.amount)} XLM</div>
         </div>
         <div style={{ textAlign: 'right' }}>
-          <div style={{ fontSize: '0.68rem', color: '#71717a', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.35rem' }}>
+          <div style={{ fontSize: '0.68rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.35rem' }}>
             Votes ({totalVotes}/{panelSize}) — need {majority}
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
@@ -1271,7 +1228,7 @@ function DisputeCard({ e, address, processingId, cooldownIds, intentMap, onVote,
                   {inPriorityWindow
                     ? `${intentIsArbiter ? 'An arbiter' : 'Another participant'} has priority (~${Math.ceil((intent?.priority_remaining_ms ?? 0) / 1000)}s).`
                     : 'Another participant is attempting this.'}{' '}
-                  <button onClick={() => setIntentOverride(true)} style={{ background: 'none', border: 'none', color: '#C9A857', cursor: 'pointer', fontSize: '0.68rem', textDecoration: 'underline', padding: 0 }}>
+                  <button onClick={() => setIntentOverride(true)} style={{ background: 'none', border: 'none', color: '#c4a4ff', cursor: 'pointer', fontSize: '0.68rem', textDecoration: 'underline', padding: 0 }}>
                     Proceed anyway (high competition risk)
                   </button>
                 </span>
@@ -1285,8 +1242,8 @@ function DisputeCard({ e, address, processingId, cooldownIds, intentMap, onVote,
               </button>
             )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', paddingLeft: '0.25rem' }}>
-              <span style={{ fontSize: '0.67rem', color: '#71717a' }}>⚠ Reward is not guaranteed</span>
-              <span style={{ fontSize: '0.67rem', color: '#71717a' }}>⚠ First successful caller receives reward</span>
+              <span style={{ fontSize: '0.67rem', color: '#aaa4ba' }}>⚠ Reward is not guaranteed</span>
+              <span style={{ fontSize: '0.67rem', color: '#aaa4ba' }}>⚠ First successful caller receives reward</span>
               {hasReward ? (
                 <>
                   <span style={{ fontSize: '0.67rem', color: '#52525b' }}>
@@ -1327,7 +1284,7 @@ function DisputeCard({ e, address, processingId, cooldownIds, intentMap, onVote,
                   {inPriorityWindow
                     ? `${intentIsArbiter ? 'An arbiter' : 'Another participant'} has priority (~${Math.ceil((intent?.priority_remaining_ms ?? 0) / 1000)}s).`
                     : 'Another participant is attempting this.'}{' '}
-                  <button onClick={() => setIntentOverride(true)} style={{ background: 'none', border: 'none', color: '#C9A857', cursor: 'pointer', fontSize: '0.68rem', textDecoration: 'underline', padding: 0 }}>
+                  <button onClick={() => setIntentOverride(true)} style={{ background: 'none', border: 'none', color: '#c4a4ff', cursor: 'pointer', fontSize: '0.68rem', textDecoration: 'underline', padding: 0 }}>
                     Proceed anyway (high competition risk)
                   </button>
                 </span>
@@ -1341,8 +1298,8 @@ function DisputeCard({ e, address, processingId, cooldownIds, intentMap, onVote,
               </button>
             )}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem', paddingLeft: '0.25rem' }}>
-              <span style={{ fontSize: '0.67rem', color: '#71717a' }}>⚠ Reward is not guaranteed</span>
-              <span style={{ fontSize: '0.67rem', color: '#71717a' }}>⚠ First successful caller receives reward</span>
+              <span style={{ fontSize: '0.67rem', color: '#aaa4ba' }}>⚠ Reward is not guaranteed</span>
+              <span style={{ fontSize: '0.67rem', color: '#aaa4ba' }}>⚠ First successful caller receives reward</span>
               {hasReward ? (
                 <>
                   <span style={{ fontSize: '0.67rem', color: '#52525b' }}>
@@ -1367,13 +1324,13 @@ function DisputeCard({ e, address, processingId, cooldownIds, intentMap, onVote,
             <button className="action-btn" disabled style={{ opacity: 0.4, cursor: 'not-allowed' }}>
               ⚡ Resolve Dispute
             </button>
-            <span style={{ fontSize: '0.75rem', color: '#71717a', fontStyle: 'italic' }}>
+            <span style={{ fontSize: '0.75rem', color: '#aaa4ba', fontStyle: 'italic' }}>
               This dispute has already been finalized.
             </span>
           </div>
         )}
         {!isMyEscrow && !canFinalize && !canForce && (
-          <span style={{ fontSize: '0.78rem', color: '#71717a', fontStyle: 'italic' }}>You are not on this arbitration panel</span>
+          <span style={{ fontSize: '0.78rem', color: '#aaa4ba', fontStyle: 'italic' }}>You are not on this arbitration panel</span>
         )}
       </div>
     </div>

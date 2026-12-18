@@ -323,7 +323,7 @@ export const useLendingStore = create(
 
             const daysLate = Math.ceil((now - due) / MS_PER_DAY);
             const newRepay = calcRepayAmount(loan.amount, loan.apy, loan.term, daysLate);
-            scoreDelta -= 5; // -5 per overdue loan per tick
+            if (!loan.daysLate) scoreDelta -= 5; // Once when this loan first becomes overdue.
             return { ...loan, repayAmount: newRepay, daysLate };
           });
           return {

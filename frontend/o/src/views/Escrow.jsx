@@ -1,3 +1,5 @@
+import {namedPanel,panelAddresses,settlement} from '../store/testnetContracts';
+import { Status, PageHeading, Switcher } from '../components/Workspace';
 /**
  * Escrow.jsx — Escrow Contracts View
  *
@@ -40,10 +42,11 @@ export default function Escrow() {
   
   const [seller, setSeller] = useState('');
   const [amount, setAmount] = useState('');
-  const [asset, setAsset] = useState('XLM');
+  const asset = 'XLM';
   const [description, setDescription] = useState('');
   const [expiryDays, setExpiryDays] = useState('7');
-  const [escrowMode, setEscrowMode] = useState('A'); // 'A' = trust-minimized, 'B' = arbitration
+  const [panel,setPanel]=useState('');
+  const [escrowMode, setEscrowMode] = useState(namedPanel?'B':'A'); // 'A' = trust-minimized, 'B' = arbitration
 
   // 500 XLM threshold — matches contract MODE_B_THRESHOLD
   const MODE_B_THRESHOLD_XLM = 500;
@@ -115,9 +118,9 @@ export default function Escrow() {
     setIsCreating(true);
     try {
       const useArbitration = escrowMode === 'B';
-      const hash = await createEscrow(seller, amount, asset, description, expiryDays, useArbitration);
-      toast.txSuccess(useArbitration ? 'Escrow created — arbitrators assigned by protocol at dispute time' : 'Trust-minimized escrow created', hash);
-      setSeller(''); setAmount(''); setDescription('');
+      const hash = await createEscrow(seller, amount, asset, description, expiryDays, useArbitration, namedPanel?panelAddresses(panel,address,seller):[]);
+      toast.txSuccess(namedPanel?'Escrow funded':useArbitration ? 'Escrow created — arbitrators assigned by protocol at dispute time' : 'Trust-minimized escrow created', hash);
+      setPanel(''); setSeller(''); setAmount(''); setDescription('');
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -158,13 +161,13 @@ export default function Escrow() {
   const handleForceFinalize = async (escrowId) => {
     setConfirmModal({
       title: 'Force Resolve',
-      message: 'Arbitration deadline has passed. This will execute the dispute resolution. This action is irreversible.',
+      message: 'The voting deadline has passed. This will refund the buyer.',
       confirmLabel: 'Force Resolve',
       danger: true,
       onConfirm: async () => {
         setProcessingId(escrowId);
         try {
-          await contractResolveDispute(address, escrowId);
+          await contractResolveDispute(address, escrowId, true);
           toast.txSuccess('Dispute resolved!', '');
           const updated = await getEscrowsForUser(address);
           setOnChainEscrows(updated || []);
@@ -180,7 +183,7 @@ export default function Escrow() {
   const handleDispute = async (escrowId) => {
     setConfirmModal({
       title: 'Raise a Dispute',
-      message: 'This will pause the escrow and require the arbitrator panel to vote.\n\nA dispute fee will be charged. Only raise a dispute if there is a genuine issue.',
+      message: namedPanel?'This will pause settlement and ask the named arbiters to vote.':'This will pause the escrow and require the arbitrator panel to vote.\n\nA dispute fee will be charged. Only raise a dispute if there is a genuine issue.',
       confirmLabel: 'Raise Dispute',
       danger: true,
       onConfirm: async () => {
@@ -272,40 +275,19 @@ export default function Escrow() {
 
   const escrowTxs = transactions.filter(t => t.type === 'Create Escrow');
 
-  const getStatusColor = (status) => {
-    if (status === 'Funded') return { bg: 'rgba(56, 189, 248, 0.1)', color: '#38bdf8', border: 'rgba(56, 189, 248, 0.2)' };
-    if (status === 'Delivered') return { bg: 'rgba(234, 179, 8, 0.1)', color: '#eab308', border: 'rgba(234, 179, 8, 0.2)' };
-    if (status === 'Released') return { bg: 'var(--success-bg)', color: 'var(--success-text)', border: 'rgba(52, 211, 153, 0.2)' };
-    if (status === 'Disputed') return { bg: 'var(--error-bg)', color: 'var(--error-text)', border: 'rgba(239, 68, 68, 0.2)' };
-    if (status === 'Expired') return { bg: 'rgba(249, 115, 22, 0.1)', color: '#f97316', border: 'rgba(249, 115, 22, 0.2)' };
-    if (status === 'Refunded' || status?.includes('Refunded')) return { bg: 'rgba(168, 85, 247, 0.1)', color: '#a855f7', border: 'rgba(168, 85, 247, 0.2)' };
-    return { bg: 'var(--warning-bg)', color: 'var(--warning-text)', border: 'rgba(251, 191, 36, 0.2)' };
-  };
+  const requiredPanel = Number(amount) >= 2000 ? 7 : Number(amount) >= MODE_B_THRESHOLD_XLM ? 5 : 3;
+  const needsPanel = Number(amount) >= MODE_B_THRESHOLD_XLM;
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
       <ConfirmModal modal={confirmModal} onClose={() => setConfirmModal(null)} />
-      <div className="view-header">
-        <div>
-          <div className="section-label">Secure Payments</div>
-          <h2 className="view-title">Lock Funds</h2>
-          <p className="view-subtitle">
-            Lock funds in a smart contract. A panel of human arbitrators resolves disputes — the contract enforces their decision. No single party controls the outcome.
-          </p>
-        </div>
+      <PageHeading title="Escrow" action={
         <a href={`https://stellar.expert/explorer/testnet/contract/${import.meta.env.VITE_ESCROW_CONTRACT_ID}`} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-glow)', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none', border: '1px solid rgba(168,85,247,0.2)', padding: '0.5rem 1rem', borderRadius: '0.5rem', flexShrink: 0 }}>
           View Contract ↗
-        </a>
-      </div>
-
-      {/* Tab Navigation */}
-      <div style={{ display: 'flex', gap: '1rem', marginBottom: '2rem', borderBottom: '1px solid var(--glass-border)' }}>
-        {[['escrows','Escrow Contracts'],['arbiters','Available Arbiters'],['become-arbiter','Become Arbiter']].map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} style={{ padding: '0.75rem 1rem', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 500, color: tab === id ? 'var(--accent-glow)' : 'var(--text-muted)', borderBottom: tab === id ? '2px solid var(--accent-glow)' : '2px solid transparent' }}>
-            {label}
-          </button>
-        ))}
-      </div>
+        </a>}>
+        Hold XLM until delivery. Check deadlines and review dispute terms before funding.
+      </PageHeading>
+      <Switcher label="Escrow" items={[[ 'escrows','Contracts'],['arbiters','Arbiters'],...(namedPanel?[]:[['become-arbiter','Register as arbiter']])]} value={tab} onChange={setTab}/>
 
       {/* ── BECOME ARBITER ── */}
       {tab === 'become-arbiter' && (
@@ -361,11 +343,11 @@ export default function Escrow() {
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{availableArbiters.length} registered</div>
           </div>
           <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '1.25rem' }}>
-            These addresses have staked XLM and are eligible for assignment as arbitrators. The protocol selects from this pool based on stake weight and reputation — users cannot choose specific arbiters.
+            {namedPanel?'The buyer names the panel before funding. Confirm the addresses with the seller first. Registration does not lock XLM on this version.':'The protocol selects eligible arbiters at dispute time.'}
           </p>
           {availableArbiters.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '2rem', color: 'var(--text-muted)', fontSize: '0.85rem' }}>
-              No arbiters registered yet. Be the first — go to "Become Arbiter".
+              No arbiters registered yet.
             </div>
           ) : (
             <div className="table-container">
@@ -393,125 +375,26 @@ export default function Escrow() {
       {/* ── ESCROW CONTRACTS ── */}
       {tab === 'escrows' && (<>
 
-      {/* How it works strip */}
-      <div className="info-strip" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: '2.5rem' }}>        <div className="info-strip-item">
-          <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.5rem' }}>STEP 01</div>
-          <div className="info-strip-title">Lock Funds in Contract</div>
-          <p className="info-strip-body">You deposit XLM into the Soroban escrow contract. Funds are held on-chain — not in any wallet, not by any person. Only the contract rules can release them.</p>
-        </div>
-        <div className="info-strip-item">
-          <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.5rem' }}>STEP 02</div>
-          <div className="info-strip-title">Seller Delivers, Buyer Confirms</div>
-          <p className="info-strip-body">Seller marks delivery on-chain. Buyer confirms and funds release. Mode A: timeouts handle inaction deterministically. Mode B: either party can raise a dispute — arbitration panel votes, contract executes.</p>
-        </div>
-        <div className="info-strip-item">
-          <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)', fontWeight: 700, marginBottom: '0.5rem' }}>STEP 03</div>
-          <div className="info-strip-title">Deadlines Protect Everyone</div>
-          <p className="info-strip-body">If seller never delivers, buyer reclaims funds after the deadline. If buyer disappears after delivery, seller gets paid after the confirmation window. No funds locked forever.</p>
-        </div>
-      </div>
-
-      {/* Stats */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1.25rem', marginBottom: '2.5rem' }}>
-        <div className="feature-card">
-          <div className="stat-block-label">Total Contracts Created</div>
-          <div className="stat-block-value" style={{ marginTop: '0.5rem', marginBottom: '0.4rem' }}>{escrowTxs.length}</div>
-          <div className="stat-block-desc">All escrow contracts you have initiated from this wallet</div>
-        </div>
-        <div className="feature-card">
-          <div className="stat-block-label">Funded & Active</div>
-          <div className="stat-block-value" style={{ color: '#38bdf8', marginTop: '0.5rem', marginBottom: '0.4rem' }}>{escrowTxs.filter(t => t.status === 'Funded').length}</div>
-          <div className="stat-block-desc">Funds are locked in the contract, awaiting your delivery confirmation</div>
-        </div>
-        <div className="feature-card">
-          <div className="stat-block-label">Awaiting Release</div>
-          <div className="stat-block-value" style={{ color: '#eab308', marginTop: '0.5rem', marginBottom: '0.4rem' }}>{escrowTxs.filter(t => t.status === 'Delivered').length}</div>
-          <div className="stat-block-desc">Delivery has been marked — payment is pending final release to seller</div>
-        </div>
-      </div>
-
-      <div className="grid-2">
+      <div className="escrow-desk">
         <div className="card">
-          <h3 className="card-title">Create New Escrow</h3>
+          <h3 className="card-title">New contract</h3>
           <form onSubmit={handleCreateEscrow} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
             <div className="form-group">
-              <label className="form-label">Seller / Recipient Address</label>
-              <input type="text" value={seller} onChange={(e) => setSeller(e.target.value)} placeholder="G..." className="form-input mono" required disabled={isCreating} />
+              <label className="form-label" htmlFor="escrow-recipient">Recipient</label>
+              <input type="text" id="escrow-recipient" value={seller} onChange={(e) => setSeller(e.target.value)} placeholder="Stellar address (G…)" className="form-input mono" required disabled={isCreating} />
             </div>
-            
-            {/* Mode selector */}
-            <div className="form-group">
-              <label className="form-label">Escrow Mode</label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginTop: '0.5rem' }}>
-                <button type="button" onClick={() => setEscrowMode('A')} style={{
-                  padding: '0.875rem', borderRadius: '10px',
-                  border: `1px solid ${escrowMode === 'A' ? 'rgba(201,168,87,0.5)' : '#27272A'}`,
-                  background: escrowMode === 'A' ? 'rgba(201,168,87,0.08)' : 'transparent',
-                  cursor: parseFloat(amount) >= MODE_B_THRESHOLD_XLM ? 'not-allowed' : 'pointer',
-                  textAlign: 'left', opacity: parseFloat(amount) >= MODE_B_THRESHOLD_XLM ? 0.4 : 1,
-                }} disabled={parseFloat(amount) >= MODE_B_THRESHOLD_XLM}>
-                  <div style={{ fontWeight: 700, fontSize: '0.82rem', color: escrowMode === 'A' ? '#C9A857' : '#A1A1AA', marginBottom: '0.25rem' }}>Mode A — Trust-Minimized</div>
-                  <div style={{ fontSize: '0.72rem', color: '#71717a', lineHeight: 1.5 }}>
-                    No arbitrators. Deterministic timeouts only.
-                    {parseFloat(amount) >= MODE_B_THRESHOLD_XLM
-                      ? <span style={{ color: '#ef4444', display: 'block', marginTop: '0.25rem' }}>Disabled above {MODE_B_THRESHOLD_XLM} XLM</span>
-                      : <span style={{ color: '#f59e0b', display: 'block', marginTop: '0.25rem' }}>Risk: wrong outcomes possible if you miss deadlines</span>
-                    }
-                  </div>
-                </button>
-                <button type="button" onClick={() => setEscrowMode('B')} style={{
-                  padding: '0.875rem', borderRadius: '10px',
-                  border: `1px solid ${escrowMode === 'B' ? 'rgba(168,85,247,0.5)' : parseFloat(amount) >= MODE_B_THRESHOLD_XLM ? 'rgba(168,85,247,0.4)' : '#27272A'}`,
-                  background: escrowMode === 'B' ? 'rgba(168,85,247,0.06)' : parseFloat(amount) >= MODE_B_THRESHOLD_XLM ? 'rgba(168,85,247,0.04)' : 'transparent',
-                  cursor: 'pointer', textAlign: 'left',
-                }}>
-                  <div style={{ fontWeight: 700, fontSize: '0.82rem', color: escrowMode === 'B' ? '#a855f7' : '#A1A1AA', marginBottom: '0.25rem' }}>
-                    Mode B — Arbitration
-                    {parseFloat(amount) >= MODE_B_THRESHOLD_XLM && <span style={{ color: '#f59e0b', fontSize: '0.65rem', marginLeft: '0.4rem' }}>REQUIRED</span>}
-                  </div>
-                  <div style={{ fontSize: '0.72rem', color: '#71717a', lineHeight: 1.5 }}>Human panel resolves disputes. All arbitrators must be registered with stake.</div>
-                </button>
-              </div>
-            </div>
-
-            {/* Arbitrator Panel — Mode B only */}
-            {escrowMode === 'B' && (
-              <div style={{ background: 'rgba(168,85,247,0.06)', border: '1px solid rgba(168,85,247,0.2)', borderRadius: '10px', padding: '1rem' }}>
-                <div style={{ fontSize: '0.72rem', color: '#a855f7', textTransform: 'uppercase', fontWeight: 700, marginBottom: '0.5rem' }}>Protocol Assignment</div>
-                <div style={{ fontSize: '0.85rem', color: '#F5F5F5', fontWeight: 600, marginBottom: '0.35rem' }}>
-                  {parseFloat(amount) >= 2000 ? '7 arbitrators' : parseFloat(amount) >= 500 ? '5 arbitrators' : '3 arbitrators'} will be assigned
-                </div>
-                <div style={{ fontSize: '0.78rem', color: '#71717a', lineHeight: 1.6 }}>
-                  The protocol assigns arbitrators automatically based on stake, reputation, and randomness. You cannot choose them — this prevents collusion. Selection is probabilistic and cannot be influenced by users. Panel is assigned when a dispute is raised.
-                </div>
-                {availableArbiters.length > 0 && (
-                  <div style={{ fontSize: '0.72rem', color: '#C9A857', marginTop: '0.5rem' }}>
-                    {availableArbiters.length} registered arbiter{availableArbiters.length !== 1 ? 's' : ''} in pool
-                  </div>
-                )}
-                {availableArbiters.length < (parseFloat(amount) >= 2000 ? 7 : parseFloat(amount) >= 500 ? 5 : 3) && (
-                  <div style={{ fontSize: '0.72rem', color: '#ef4444', marginTop: '0.35rem' }}>
-                    ⚠ Pool may be too small — contract will reject if fewer than {parseFloat(amount) >= 2000 ? 7 : parseFloat(amount) >= 500 ? 5 : 3} eligible arbiters exist
-                  </div>
-                )}
-              </div>
-            )}
             
             <div className="form-group" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
               <div>
-                <label className="form-label">Lock Amount</label>
+                <label className="form-label">Amount</label>
                 <div className="input-wrapper" style={{ marginTop: '0.5rem' }}>
-                  <input type="number" step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="form-input" required disabled={isCreating} />
-                  <select className="input-suffix" style={{ background: 'transparent', border: 'none', outline: 'none', color: 'var(--text-main)' }} value={asset} onChange={(e) => setAsset(e.target.value)}>
-                    <option value="XLM">XLM</option>
-                    <option value="USDC">USDC</option>
-                    <option value="EUR">EUR</option>
-                  </select>
+                  <input type="number" step="0.01" aria-label="Amount" min="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" className="form-input" required disabled={isCreating} />
+                  <span className="input-suffix">XLM</span>
                 </div>
               </div>
               <div>
-                <label className="form-label">Auto-Expiry</label>
-                <select className="form-input" style={{ width: '100%', marginTop: '0.5rem' }} value={expiryDays} onChange={(e) => setExpiryDays(e.target.value)} disabled={isCreating}>
+                <label className="form-label">Expiry</label>
+                <select className="form-input" style={{ width: '100%', marginTop: '0.5rem' }} aria-label="Expiry in days" value={expiryDays} onChange={(e) => setExpiryDays(e.target.value)} disabled={isCreating}>
                   <option value="1">24 Hours</option>
                   <option value="2">48 Hours</option>
                   <option value="7">7 Days</option>
@@ -520,25 +403,43 @@ export default function Escrow() {
               </div>
             </div>
             <div className="form-group">
-              <label className="form-label">Description / Memo</label>
-              <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="e.g., Logo Design — Milestone 1" className="form-input" disabled={isCreating} />
+              <label className="form-label" htmlFor="escrow-description">Description</label>
+              <input type="text" id="escrow-description" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What is this payment for?" className="form-input" disabled={isCreating} />
             </div>
+            {namedPanel?<div className="form-group">
+              <label htmlFor="arbiter-panel" className="form-label">Arbiters</label>
+              <textarea id="arbiter-panel" className="form-input" rows={3} required value={panel} disabled={isCreating}
+                onChange={e=>setPanel(e.target.value)} placeholder="G…"/>
+              <p className="quiet">Agree on 1, 3, 5 or 7 independent addresses with the seller. Enter one per line. A majority decides disputes.</p>
+            </div>:<fieldset className="settlement">
+              <legend>Settlement</legend>
+              <div>
+                {[['A','Deadline'],['B','Arbitration']].map(([id,label])=>
+                  <label key={id}><input type="radio" name="settlement" value={id} checked={escrowMode===id}
+                    disabled={isCreating || (needsPanel && id==='A')} onChange={()=>setEscrowMode(id)}/>{label}</label>)}
+              </div>
+              <p aria-live="polite">{escrowMode==='A'
+                ? 'No arbitrator reviews this contract. Missing the deadline can affect who receives the funds.'
+                : (needsPanel ? 'Arbitration is required for 500 XLM or more. ' : '') +
+                  'If disputed, the contract selects ' + requiredPanel + ' arbiters.'}</p>
+              {escrowMode==='B' && <p>{availableArbiters.length} registered. {availableArbiters.length < requiredPanel && 'The contract may reject this payment if too few arbiters qualify.'}</p>}
+            </fieldset>}
             <button type="submit" disabled={isCreating || !seller || !amount} className="submit-btn" style={{ marginTop: '0.5rem' }}>
-              {isCreating ? 'Creating Escrow...' : escrowMode === 'B' ? 'Lock Funds + Enable Arbitration' : 'Lock Funds (Trust-Minimized)'}
+              {isCreating ? 'Locking funds…' : 'Lock funds'}
             </button>
           </form>
         </div>
 
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
-            <h3 className="card-title" style={{ margin: 0 }}>Active Escrow Contracts</h3>
+            <h3 className="card-title" style={{ margin: 0 }}>Your contracts</h3>
             <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
               {loadingOnChain ? 'Syncing from chain...' : `${onChainEscrows.length} on-chain`}
             </div>
           </div>
-          <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)', marginBottom: '1rem', lineHeight: 1.6 }}>
-            All escrows where you are the buyer or seller — visible to both parties.
-          </p>
+          {!loadingOnChain && !onChainEscrows.length && !escrowTxs.length && <p className="quiet">Contracts you fund or receive will appear here.</p>}
+          {escrowTxs.length > 0 && <details className="local-history" open={!onChainEscrows.length}>
+            <summary>Created on this device · {escrowTxs.length}</summary>
           <div className="table-container" style={{ maxHeight: '500px', overflowY: 'auto' }}>
             <table>
               <thead>
@@ -554,7 +455,7 @@ export default function Escrow() {
               <tbody>
                 {escrowTxs.length > 0 ? (
                   escrowTxs.map((tx, i) => {
-                    const sc = getStatusColor(tx.status);
+
                     return (
                       <tr key={i}>
                         <td className="mono" style={{ fontSize: '0.75rem' }}>
@@ -570,9 +471,7 @@ export default function Escrow() {
                           {getTimeRemaining(tx.expiresAt)}
                         </td>
                         <td>
-                          <span style={{ padding: '0.3rem 0.6rem', borderRadius: '9999px', fontSize: '0.65rem', fontWeight: 600, background: sc.bg, color: sc.color, border: `1px solid ${sc.border}`, textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                            {tx.status}
-                          </span>
+                          <Status>{tx.status}</Status>
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -628,7 +527,7 @@ export default function Escrow() {
                                 {processingId === tx.id ? 'Processing...' : 'Force Refund'}
                               </button>
                             )}
-                            {tx.status === 'Expired' && (
+                            {!namedPanel && tx.status === 'Expired' && (
                               <button
                                 className="action-btn"
                                 style={{ fontSize: '0.7rem', padding: '0.3rem 0.5rem', borderColor: 'rgba(249,115,22,0.3)', color: '#f97316' }}
@@ -662,71 +561,49 @@ export default function Escrow() {
           </div>
           {escrowTxs.some(tx => tx.description) && (
             <div style={{ marginTop: '1rem', padding: '0.75rem', background: 'rgba(0,0,0,0.2)', borderRadius: '8px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>
-              <strong style={{ color: 'var(--text-main)' }}>Latest Memo:</strong> {escrowTxs.find(tx => tx.description)?.description}
+              <strong style={{ color: 'var(--text-main)' }}>Description</strong> {escrowTxs.find(tx => tx.description)?.description}
             </div>
           )}
 
-          {/* ── On-chain escrows (visible to both buyer and seller) ── */}
-          {onChainEscrows.length > 0 && (
-            <div style={{ marginTop: '1.5rem', borderTop: '1px solid var(--border)', paddingTop: '1.25rem' }}>
-              <div style={{ fontSize: '0.72rem', color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: 700, marginBottom: '0.75rem' }}>
-                On-Chain Escrows (Your Role)
-              </div>
-              <div className="table-container" style={{ maxHeight: '300px', overflowY: 'auto' }}>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>ID</th>
-                      <th>Your Role</th>
-                      <th>Amount</th>
-                      <th>Counterparty</th>
-                      <th>Status</th>
-                      <th>Mode</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+          </details>}
+          <div className="contracts">
                     {onChainEscrows.map((e, i) => {
                       const isBuyer = e.buyer === address;
+                      const refundDue = namedPanel && e.status==='Funded' && Date.now()/1000>=Number(e.deadline);
+                      const releaseDue = namedPanel && e.status==='Delivered' && Date.now()/1000>=Number(e.delivery_deadline);
                       const role = isBuyer ? 'Buyer' : 'Seller';
                       const counterparty = isBuyer ? e.seller : e.buyer;
                       const amountXlm = (Number(e.amount) / 1e7).toFixed(2);
-                      const statusColor = {
-                        Funded: '#38bdf8', Delivered: '#f59e0b',
-                        Released: '#22C55E', AutoReleased: '#22C55E',
-                        Refunded: '#a855f7', Cancelled: '#6b7280', Disputed: '#ef4444',
-                      }[e.status] || 'var(--text-muted)';
-
                       return (
-                        <tr key={i}>
-                          <td style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.75rem', color: 'var(--accent-glow)' }}>
-                            <a href={`https://stellar.expert/explorer/testnet/contract/${import.meta.env.VITE_ESCROW_CONTRACT_ID}`} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>
-                              #{e.escrow_id}
-                            </a>
-                          </td>
-                          <td>
-                            <span style={{ padding: '0.2rem 0.5rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 700, background: isBuyer ? 'rgba(59,130,246,0.1)' : 'rgba(34,197,94,0.1)', color: isBuyer ? '#60a5fa' : '#4ade80' }}>
-                              {role}
-                            </span>
-                          </td>
-                          <td style={{ fontWeight: 600 }}>{amountXlm} XLM</td>
-                          <td style={{ fontFamily: 'JetBrains Mono, monospace', fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                            {counterparty ? `${counterparty.slice(0,6)}...${counterparty.slice(-4)}` : '—'}
-                          </td>
-                          <td>
-                            <span style={{ padding: '0.25rem 0.6rem', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 600, background: `${statusColor}18`, color: statusColor }}>
-                              {e.status}
-                            </span>
-                          </td>
-                          <td>
-                            <span style={{ padding: '0.2rem 0.5rem', borderRadius: '6px', fontSize: '0.65rem', fontWeight: 700, background: e.arbitrators?.length > 0 ? 'rgba(168,85,247,0.1)' : 'rgba(201,168,87,0.08)', color: e.arbitrators?.length > 0 ? '#a855f7' : '#C9A857' }}>
-                              {e.arbitrators?.length > 0 ? 'Mode B' : 'Mode A'}
-                            </span>
-                          </td>
-                          <td>
-                            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                        <article key={e.escrow_id ?? i}>
+                          <div className="line">
+                            <strong>{amountXlm} XLM</strong>
+                            <Status>{e.status}</Status>
+                          </div>
+                          <div className="contract-meta">
+                            <a href={`https://stellar.expert/explorer/testnet/contract/${import.meta.env.VITE_ESCROW_CONTRACT_ID}`} target="_blank" rel="noreferrer">#{e.escrow_id}</a>
+                            <span>{role}</span>
+                            <span>{e.arbitrators?.length ? 'Arbitration' : 'Deadline'}</span>
+                          </div>
+                          <p className="quiet">{isBuyer?'Seller':'Buyer'} <code title={counterparty}>{counterparty ? counterparty.slice(0,6)+'…'+counterparty.slice(-4) : '—'}</code></p>
+                          <div className="contract-actions">
+                              {(refundDue || releaseDue) && <button className="action-btn" disabled={processingId===e.escrow_id} onClick={()=>setConfirmModal({
+                                title:refundDue?'Refund buyer':'Release to seller',confirmLabel:'Confirm',
+                                message:'The deadline for agreement #'+e.escrow_id+' has passed. This settles '+amountXlm+' XLM.',
+                                onConfirm:async()=>{
+                                  setProcessingId(e.escrow_id);
+                                  try{
+                                    const api=await import('../store/escrow_contract');
+                                    const settle=refundDue?api.contractRefundAfterDeadline:api.contractAutoReleaseAfterDelivery;
+                                    const result=await settle(address,e.escrow_id);
+                                    toast.txSuccess('Agreement settled',result.hash);
+                                    setOnChainEscrows(await getEscrowsForUser(address));
+                                  }catch(err){toast.error(err.message);}
+                                  finally{setProcessingId(null);}
+                                }
+                              })}>{refundDue?'Refund buyer':'Release to seller'}</button>}
                               {/* Seller: mark delivered */}
-                              {!isBuyer && e.status === 'Funded' && (
+                              {!isBuyer && !refundDue && e.status === 'Funded' && (
                                 <button
                                   className="action-btn"
                                   style={{ fontSize: '0.7rem', padding: '0.3rem 0.5rem', background: 'rgba(245,158,11,0.1)', borderColor: 'rgba(245,158,11,0.3)', color: '#f59e0b' }}
@@ -746,7 +623,7 @@ export default function Escrow() {
                                 </button>
                               )}
                               {/* Buyer: cancel while Funded */}
-                              {isBuyer && e.status === 'Funded' && (
+                              {isBuyer && !refundDue && e.status === 'Funded' && (
                                 <button
                                   className="action-btn"
                                   style={{ fontSize: '0.7rem', padding: '0.3rem 0.5rem', borderColor: 'rgba(239,68,68,0.3)', color: '#ef4444' }}
@@ -773,7 +650,7 @@ export default function Escrow() {
                                 </button>
                               )}
                               {/* Buyer: confirm delivery */}
-                              {isBuyer && e.status === 'Delivered' && (
+                              {isBuyer && !releaseDue && e.status === 'Delivered' && (
                                 <button
                                   className="action-btn"
                                   style={{ fontSize: '0.7rem', padding: '0.3rem 0.5rem', background: 'rgba(34,197,94,0.1)', borderColor: 'rgba(34,197,94,0.3)', color: '#4ade80' }}
@@ -793,7 +670,7 @@ export default function Escrow() {
                                 </button>
                               )}
                               {/* Either party: dispute while Funded or Delivered */}
-                              {(e.status === 'Funded' || e.status === 'Delivered') && (
+                              {!refundDue && !releaseDue && (e.status === 'Funded' || e.status === 'Delivered') && (
                                 <button
                                   className="action-btn"
                                   style={{ fontSize: '0.7rem', padding: '0.3rem 0.5rem', borderColor: 'rgba(239,68,68,0.2)', color: '#f87171' }}
@@ -804,7 +681,7 @@ export default function Escrow() {
                                 </button>
                               )}
                               {/* Arbitrator: vote on disputed escrow */}
-                              {e.status === 'Disputed' && e.arbitrators?.includes(address) && (
+                              {e.status === 'Disputed' && e.arbitrators?.includes(address) && !settlement(e) && (
                                 <div style={{ display: 'flex', gap: '0.35rem' }}>
                                   <button className="action-btn" style={{ fontSize: '0.7rem', padding: '0.3rem 0.5rem', background: 'rgba(34,197,94,0.1)', borderColor: 'rgba(34,197,94,0.3)', color: '#4ade80' }}
                                     disabled={processingId === e.escrow_id}
@@ -818,33 +695,23 @@ export default function Escrow() {
                                   </button>
                                 </div>
                               )}
+                              {namedPanel && settlement(e)==='force_finalize' && <button className="action-btn" disabled={processingId===e.escrow_id} onClick={()=>handleForceFinalize(e.escrow_id)}>Refund after vote deadline</button>}
                               {/* Anyone: finalize after majority */}
-                              {e.status === 'Disputed' && (e.votes_release > 0 || e.votes_refund > 0) && (
+                              {e.status === 'Disputed' && (namedPanel ? settlement(e)==='finalize' : (e.votes_release > 0 || e.votes_refund > 0)) && (
                                 <button className="action-btn" style={{ fontSize: '0.7rem', padding: '0.3rem 0.5rem', background: 'rgba(168,85,247,0.1)', borderColor: 'rgba(168,85,247,0.3)', color: '#a855f7' }}
                                   disabled={processingId === e.escrow_id}
                                   onClick={() => handleFinalize(e.escrow_id)}>
                                   Finalize
                                 </button>
                               )}
-        {/* Settled states */}
-                              {(e.status === 'Released' || e.status === 'AutoReleased' || e.status === 'Refunded' || e.status === 'Cancelled') && (
-                                <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Settled</span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
+                          </div>
+                        </article>
                       );
                     })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+          </div>
         </div>
       </div>
       </>)}
     </motion.div>
   );
 }
-
-
