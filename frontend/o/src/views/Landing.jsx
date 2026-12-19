@@ -25,7 +25,7 @@ export function PublicPage({children,home=false,docs=false}) {
     <a href="/#products">Services</a>
     <a href="/#guide">How it works</a>
     <a href="/#faq">FAQ</a>
-    <a href="/Orchid_Whitepaper.docx" download>Whitepaper <ArrowUpRight size={15}/></a>
+    <a href="/Orchid.docx" download>Research paper <ArrowUpRight size={15}/></a>
   </>;
   return (
     <div className={home?"welcome services":"welcome"} id="top" onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }}>
