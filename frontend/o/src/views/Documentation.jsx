@@ -7,7 +7,7 @@ const chapters=[
   ['start','Getting started',<>
     <p>Orchid helps you send Stellar’s native asset, XLM, to one person or a group. Start with a small test payment before using an escrow or borrowing against collateral.</p>
     <ol>
-      <li>Choose <b>Open app</b> on the services page. Select a supported wallet such as Freighter and check that it is set to Stellar Testnet.</li>
+      <li>Choose <b>Open app</b> on the services page. Select a supported wallet such as Varial (formerly Freighter) and check that it is set to Stellar Testnet.</li>
       <li>Check the public address and available XLM in Dashboard. Leave room for the account reserve and transaction fees.</li>
       <li>Review the operation in your wallet. After signing, check Activity for the transaction hash.</li>
     </ol>
@@ -28,8 +28,8 @@ const chapters=[
   </>],
   ['lending','Lending and risk',<>
     <p>Suppliers provide XLM to a shared pool. Borrowers deposit collateral, check their limit and select a term. Interest and overdue amounts can increase the debt. Check the amount due before signing a repayment.</p>
-    <p>Compare collateral with debt in Analytics. A falling health factor can make the position eligible for liquidation. A credit score alone cannot guarantee a loan. Rates can change and withdrawals depend on available liquidity.</p>
-    <p>Fixed deposits have a maturity date. Keep the original deposit reference and check claim availability before locking funds. Early withdrawal may be unavailable.</p>
+    <p>USDC collateral backs XLM loans in the new market. If USDC falls or XLM rises, liquidation can occur even during timely repayment. A falling health factor can make the position eligible for liquidation. A credit score alone cannot guarantee a loan. Rates can change and withdrawals depend on available liquidity.</p>
+    <p>Fixed deposits on the legacy pool have a maturity date. Keep the original deposit reference and check claim availability before locking funds. Early withdrawal may be unavailable.</p>
   </>],
   ['markets','Prices and swaps',<>
     <p>Kraken candles show the open, high, low and close for each interval. DIA supplies USD reference prices for browser alerts. Keep Orchid visible to receive alerts. Checks run once a minute and can miss shorter moves.</p>
@@ -38,7 +38,7 @@ const chapters=[
     <p>The quote expires after 60 seconds. A 0.5% slippage limit sets the minimum you agree to receive. The swap returns the output to your own wallet. Testnet liquidity can produce a very different rate from the USD chart.</p>
   </>],
   ['contracts','Smart contracts',<>
-    <p>Orchid uses Stellar operations for payments and swaps. Two Soroban contracts handle agreements and lending. Your wallet authorizes transactions. Orchid’s API coordinates activity and reports metrics.</p>
+    <p>Orchid uses Stellar operations for payments and swaps. The USDC market uses an escrow contract, a lending pool and separate arbitration and interest rate policies. Your wallet authorizes transactions. Orchid’s API coordinates activity and reports metrics.</p>
     <h3>Escrow contract</h3>
     <p>Each agreement records the participants, token, amount, deadlines and status. The contract checks the requested transition before transferring funds. The dispute workflow can also require arbiter decisions.</p>
     <h3>Pool contract</h3>

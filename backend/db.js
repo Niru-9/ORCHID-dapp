@@ -150,30 +150,31 @@ async function queueDisbursement({ type, recipient, amount, fromAccount, release
  *  2. Past their releaseAt timestamp (ready to send now)
  */
 async function getPendingDisbursements() {
-  const all = await redis.lrange(K.disbursements, 0, -1);
+  const all = await getAllDisbursements();
   const now = new Date();
-  return all
-    .map(s => { try { return JSON.parse(s); } catch { return null; } })
-    .filter(d => d && d.status === 'pending' && new Date(d.releaseAt) <= now);
+  return all.filter(d => d.status === 'pending' && new Date(d.releaseAt) <= now);
 }
 
 /**
  * completeDisbursement — marks a job as completed and attaches the on-chain tx hash.
- * Redis Lists don't support in-place updates, so we rewrite the entire list.
- * This is safe because the disbursement queue is small (< 100 items typically).
+ * Find and replace one entry atomically, preserving concurrent inserts and list order.
  */
 async function completeDisbursement(id, txHash) {
-  const all = await redis.lrange(K.disbursements, 0, -1);
-  await redis.del(K.disbursements);
-  for (const s of all) {
-    try {
-      const d = JSON.parse(s);
-      const updated = d.id === id
-        ? { ...d, status: 'completed', txHash, completedAt: new Date().toISOString() }
-        : d;
-      await redis.lpush(K.disbursements, JSON.stringify(updated));
-    } catch { await redis.lpush(K.disbursements, s); }
-  }
+  const changed = await redis.eval(`
+    for i, raw in ipairs(redis.call('LRANGE',KEYS[1],0,-1)) do
+      local ok, job = pcall(cjson.decode,raw)
+      if ok and type(job)=='table' and job.id==ARGV[1] then
+        if job.status~='pending' then return 0 end
+        job.status='completed'
+        job.txHash=ARGV[2]
+        job.completedAt=ARGV[3]
+        redis.call('LSET',KEYS[1],i-1,cjson.encode(job))
+        return 1
+      end
+    end
+    return 0
+  `, [K.disbursements], [id,txHash,new Date().toISOString()]);
+  if (changed !== 1) throw Error('Pending job missing or already completed. Reconcile payment receipt.');
 }
 
 /**
@@ -182,10 +183,14 @@ async function completeDisbursement(id, txHash) {
  */
 async function getAllDisbursements() {
   const all = await redis.lrange(K.disbursements, 0, -1);
-  return all.map(s => { try { return JSON.parse(s); } catch { return null; } }).filter(Boolean);
+  return all.map(raw => {
+    try { return typeof raw === 'string' ? JSON.parse(raw) : raw; }
+    catch { return null; }
+  }).filter(job => job && typeof job === 'object' && job.id);
 }
 
 module.exports = {
+  redis,
   registerWallet, countWallets, listWallets,
   recordTx, getMetrics, recentTxHashes,
   queueDisbursement, getPendingDisbursements, completeDisbursement, getAllDisbursements,

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useWalletStore } from '../store/wallet';
 import { ArrowRight, ArrowUpRight, ArrowDown, BookOpen, ArrowUp, Menu, X, Plus } from 'lucide-react';
 
+import { LivingOrchid } from '../components/LivingOrchid';
 import { Brand } from '../components/Brand';
 
 // Keep the page still for touch scrolling and reduced-motion preferences.
@@ -54,7 +55,7 @@ export function Services(){
   const launch=<a className="orchid-connect" href="/app">Open app <ArrowUpRight size={17}/></a>;
   return <PublicPage home>
     <section className="service-hero" {...motionProps}>
-      <div className="orbit" aria-hidden="true"><img src="/orchid.png" alt="" fetchPriority="high"/><i/><i/><i/></div>
+      <div className="orbit" aria-hidden="true"><LivingOrchid className="orbit-flower"/><i/><i/><i/></div>
       <div>
         <h1>Pay your team.<br/><span>Manage your XLM.</span></h1>
         <p>Orchid brings payments, escrow and lending together in one place on Stellar.</p>
@@ -74,7 +75,7 @@ export function Services(){
         <section id="guide" className="learn">
           <h2>How it works</h2>
           <ol>
-            <li>Connect your Stellar wallet.<p>Choose a supported wallet such as Freighter and check the network.</p></li>
+            <li>Connect your Stellar wallet.<p>Choose a supported wallet such as Varial (formerly Freighter) and check the network.</p></li>
             <li>Choose an action.<p>Send a payment, set up escrow, or explore lending terms.</p></li>
             <li>Review and sign.<p>Check the details in your wallet, approve the transaction, then follow its status in Activity.</p></li>
           </ol>
@@ -94,14 +95,14 @@ export default function Landing() {
   const { isConnecting, error, connect, resetConnection } = useWalletStore();
   return <PublicPage>
         <section className="bloom" {...motionProps}>
-          <img className="flower" src="/orchid.png" fetchPriority="high" alt=""/>
+          <LivingOrchid className="flower"/>
           <div className="intro">
 
             <h1>Global payments<br/>on Stellar.</h1>
             <p>Pay one person or a whole team, hold funds in escrow, and manage your XLM.</p>
             <div className="intro-cta">
               <button className="orchid-connect" onClick={connect} disabled={isConnecting}>
-                {isConnecting ? 'Connecting…' : import.meta.env.MODE === 'model' ? 'Preview dashboard' : 'Connect wallet'} <ArrowRight size={20}/>
+                {isConnecting ? 'Connecting…' : import.meta.env.MODE === 'sample' ? 'Use sample wallet' : 'Connect wallet'} <ArrowRight size={20}/>
               </button>
               <a href="/#products">Explore products <ArrowDown size={17}/></a>
             </div>

@@ -1,6 +1,6 @@
 import {Account,Networks,TransactionBuilder} from '@stellar/stellar-sdk';
 import {it,expect} from 'vitest';
-import {units,issuer,routeQuote,prepareSwap} from './dex';
+import {units,issuer,routeQuote,prepareSwap,circleLine,availableUsdc} from './dex';
 
 const address='GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF';
 const route={source_asset_type:'native',source_amount:'1.0000000',destination_asset_code:'USDC',
@@ -13,6 +13,13 @@ const account=(xlm='10',line=false)=>Object.assign(new Account(address,'12'),{
   }]:[])]
 });
 const expires=2000000000;
+it('accepts only authorized Circle USDC net of open offers for collateral',()=>{
+  const real=account('10',true).balances[1];
+  const fake={...real,asset_issuer:address};
+  expect(circleLine([fake])).toBeUndefined();
+  expect(availableUsdc(circleLine([fake,{...real,selling_liabilities:'1.0000001'}]))).toBe(29999999n);
+  expect(availableUsdc({...real,is_authorized:false})).toBe(0n);
+});
 it('rejects invalid precision, overflow, wrong issuers and malformed routes',()=>{
   for(const value of ['1e3','-1','0.00000001','922337203685.4775808']) expect(()=>units(value)).toThrow();
   expect(()=>routeQuote([{...route,path:[{}]},{...route,destination_asset_issuer:address}],'1',true)).toThrow();

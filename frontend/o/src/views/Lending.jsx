@@ -1,3 +1,7 @@
+import {useLoanQuotes} from '../store/useLoanQuotes';
+import {collateralUnit} from '../store/stellarMarket';
+import {circleLine,availableUsdc,decimal,issuer} from '../store/dex';
+import {termPool} from '../store/testnetContracts';
 import { motion } from 'framer-motion';
 import { Status, PageHeading, Switcher, Metrics } from '../components/Workspace';
 /**
@@ -8,7 +12,7 @@ import { Status, PageHeading, Switcher, Metrics } from '../components/Workspace'
  */
 import { useState, useEffect } from 'react';
 import { useWalletStore } from '../store/wallet';
-import { useLendingStore, FD_APY, BORROW_BASE_APY, calcSupplyApy, CREDIT_GATE, calcRepayAmount, calcFdPayout } from '../store/lending';
+import { useLendingStore, FD_APY, CREDIT_GATE, calcRepayAmount, calcFdPayout } from '../store/lending';
 import { useToast } from '../components/Toast';
 
 const MS_PER_DAY = 86_400_000;
@@ -29,12 +33,29 @@ function daysLateNow(iso) {
 
 export default function Lending() {
   const { supplyLendingPool, withdrawSupply, depositCollateral, borrowFunds, createFixedDeposit, repayLoan, address } = useWalletStore();
-  const { loans, deposits, fixedDeposits, creditScore, poolBalance, poolUtilization, fetchPoolBalance, tickPenalties, claimFd } = useLendingStore();
+  const { loans: history, deposits:localDeposits, positions, positionWallet, positionError, fixedDeposits:localFixed, creditScore, borrowRate, supplyApy, poolBalance, poolFree, poolUtilization, fetchPoolBalance, claimFd } = useLendingStore();
+  const legacy=termPool || import.meta.env.MODE==='sample';
+  const deposits=legacy?localDeposits:(positionWallet===address ? positions||[] : []);
+  const fixedDeposits=legacy?localFixed:[];
   const toast = useToast();
-
+  const {balances,balanceOwner,enableUsdc,fetchBalance}=useWalletStore();
+  const line=circleLine(balances);
+  const ready=balanceOwner===address && !!address;
+  const available=ready?availableUsdc(line):0n;
+  const [checking,setChecking]=useState(false);
+  async function checkUsdc(){
+    setChecking(true);
+    try{
+      if(ready && !line)await enableUsdc();
+      else await fetchBalance();
+    }catch(e){toast.error(e.message);}
+    finally{setChecking(false);}
+  }
+  const loans = history.filter(l=>l.borrower===address && l.pool===import.meta.env.VITE_POOL_CONTRACT_ID);
+  const {quotes} = useLoanQuotes(history,address);
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(location.search).get('tab');
-    return ['borrow','fixed-deposit'].includes(requested) ? requested : 'supply';
+    return (termPool ? ['borrow','fixed-deposit'] : ['borrow']).includes(requested) ? requested : 'supply';
   });
   const [supplyAmt, setSupplyAmt] = useState('');
   const [withdrawAmt, setWithdrawAmt] = useState('');
@@ -48,7 +69,7 @@ export default function Lending() {
   const [onChainMaxBorrow, setOnChainMaxBorrow] = useState(null);
   const [borrowAmt, setBorrowAmt] = useState('');
   const [borrowTerm, setBorrowTerm] = useState(30);
-  const [paymentType, setPaymentType] = useState('One-Time Payment');
+  const paymentType = 'One-Time Payment';
   const [isBorrowing, setIsBorrowing] = useState(false);
   const [repayingId, setRepayingId] = useState(null);
   const [partialAmt, setPartialAmt] = useState('');
@@ -59,10 +80,9 @@ export default function Lending() {
 
   useEffect(() => {
     fetchPoolBalance();
-    tickPenalties();
-    const t = setInterval(() => { fetchPoolBalance(); tickPenalties(); }, 60_000);
+    const t = setInterval(fetchPoolBalance, 60_000);
     return () => clearInterval(t);
-  }, [fetchPoolBalance, tickPenalties]);
+  }, [fetchPoolBalance]);
 
   // Fetch on-chain collateral, health factor, max borrow when address changes
   useEffect(() => {
@@ -85,15 +105,9 @@ export default function Lending() {
     return () => clearInterval(t);
   }, [address]);
 
-  // Dynamic supply APY based on pool utilization
-  const supplyApy = calcSupplyApy(poolUtilization);
-
-  // Borrow rate depends on term AND payment type
-  const baseBorrowApy = creditScore < CREDIT_GATE
-    ? 22.0
-    : (BORROW_BASE_APY[borrowTerm]?.[paymentType] ?? BORROW_BASE_APY[90]?.['One-Time Payment'] ?? 14.0);
+  const baseBorrowApy = borrowRate;
   const borrowRateColor = baseBorrowApy >= 20 ? '#ef4444' : baseBorrowApy >= 16 ? '#eab308' : '#22c55e';
-  const borrowPreview = borrowAmt ? calcRepayAmount(parseFloat(borrowAmt) || 0, baseBorrowApy, borrowTerm, 0) : null;
+  const borrowPreview = borrowAmt && baseBorrowApy != null ? calcRepayAmount(parseFloat(borrowAmt) || 0, baseBorrowApy, borrowTerm, 0) : null;
   const fdApy = FD_APY[fdTerm] ?? 5.7;
   const fdPayout = fdAmt ? calcFdPayout(parseFloat(fdAmt) || 0, fdApy, fdTerm) : null;
   const activeLoans = loans.filter(l => l.status === 'Active' || l.status === 'Partial');
@@ -114,7 +128,7 @@ export default function Lending() {
     e.preventDefault(); setIsDepositingCollateral(true);
     try {
       const h = await depositCollateral(collateralAmt);
-      toast.txSuccess(`${collateralAmt} XLM collateral deposited!`, h);
+      toast.txSuccess(`${collateralAmt} ${collateralUnit} collateral deposited!`, h);
       setCollateralAmt('');
       // Refresh on-chain values
       const { getCollateral, getHealthFactor, getMaxBorrow } = await import('../store/pool_contract.js');
@@ -129,7 +143,7 @@ export default function Lending() {
     e.preventDefault(); setIsBorrowing(true);
     try {
       const id = await borrowFunds(borrowAmt, 'XLM', borrowTerm, paymentType);
-      toast.success(`Loan approved! Repay ${borrowPreview} XLM by due date.`);
+      toast.success(`Loan approved. Check the current payoff before repayment.`);
       setBorrowAmt('');
     } catch (err) { toast.error(err.message); } finally { setIsBorrowing(false); }
   };
@@ -138,8 +152,8 @@ export default function Lending() {
     setRepayingId(loanId);
     try {
       const r = await repayLoan(loanId, partial || undefined);
-      r.isFullyRepaid
-        ? toast.txSuccess(`Fully repaid! Credit ${r.delta > 0 ? '+' : ''}${r.delta} pts`, r.hash)
+      r.pendingRefresh ? toast.txSuccess('Payment confirmed. Refresh to check the balance.',r.hash) : r.isFullyRepaid
+        ? toast.txSuccess('Loan repaid.', r.hash)
         : toast.txSuccess('Partial repayment recorded.', r.hash);
       setPartialAmt('');
     } catch (err) { toast.error(err.message); } finally { setRepayingId(null); }
@@ -165,32 +179,32 @@ export default function Lending() {
         <a href={`https://stellar.expert/explorer/testnet/contract/${import.meta.env.VITE_POOL_CONTRACT_ID}`} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-glow)', fontSize: '0.82rem', display: 'flex', alignItems: 'center', gap: '0.4rem', textDecoration: 'none', border: '1px solid rgba(168,85,247,0.2)', padding: '0.5rem 1rem', borderRadius: '0.5rem', flexShrink: 0 }}>
           View Contract ↗
         </a>}>
-        Supply XLM, borrow against collateral or choose a fixed term.
+        {termPool ? 'Legacy pool · Repayments and withdrawals only.' : 'Supply XLM or borrow XLM against '+collateralUnit+'.'}
       </PageHeading>
       <Metrics items={[
-        ['Pool liquidity',poolBalance > 0 ? poolBalance.toLocaleString(undefined,{maximumFractionDigits:2})+' XLM' : '—'],
-        ['Utilization',poolUtilization+'%'],['Supply APY',supplyApy+'%'],['Credit score',creditScore ?? '—']
+        ['Total supplied',poolBalance != null ? poolBalance.toLocaleString(undefined,{maximumFractionDigits:2})+' XLM' : '—'],
+        ['Utilization',poolUtilization == null ? '—' : poolUtilization+'%'],['Est. supply APR',supplyApy == null ? '—' : supplyApy+'%'],['Credit score',creditScore ?? '—']
       ]}/>
       {activeLoans.some(l => daysLateNow(l.dueDate) > 0) && (
         <div style={{ padding: '0.75rem 1rem', marginBottom: '1.5rem', borderRadius: '8px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', fontSize: '0.85rem', color: '#ef4444' }}>
-          ⚠ Overdue loans detected. Interest +1.5% every 2 days, credit score -5 pts/day.
+          ⚠ A saved loan is past due. Check the current payoff before signing.
         </div>
       )}
 
-      {creditScore < CREDIT_GATE && (
+      {creditScore != null && creditScore < CREDIT_GATE && (
         <div style={{ padding: '0.75rem 1rem', marginBottom: '1.5rem', borderRadius: '8px', background: 'rgba(239,68,68,0.08)', border: '1px solid rgba(239,68,68,0.25)', fontSize: '0.85rem', color: '#ef4444' }}>
           🚫 Credit score too low ({creditScore}/{CREDIT_GATE} minimum). Repay existing loans to restore borrowing access.
         </div>
       )}
 
-      <Switcher label="Lending action" items={[[ 'supply','Supply'],['borrow','Borrow'],['fixed-deposit','Fixed deposit']]} value={tab} onChange={setTab}/>
+      <Switcher label="Lending action" items={[[ 'supply','Supply'],['borrow','Borrow'],...(termPool ? [['fixed-deposit','Fixed deposit']] : [])]} value={tab} onChange={setTab}/>
       {/* SUPPLY */}
       {tab === 'supply' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2rem' }}>
           <div className="grid-2">
             <div className="card">
               <div className="card-title">Supply XLM</div>
-              <p className="card-subtitle">Supply XLM at a variable rate that changes with pool usage.</p>
+              <p className="card-subtitle">Suppliers share 80% of interest paid. Idle funds earn no interest. Withdrawals depend on available liquidity.{poolFree != null && ' Available now · '+poolFree.toLocaleString(undefined,{maximumFractionDigits:7})+' XLM'}</p>
               <form onSubmit={handleSupply} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                 <div className="form-group">
                   <label className="form-label">Amount</label>
@@ -199,7 +213,7 @@ export default function Lending() {
                     <select className="input-suffix" style={{ background: 'transparent', border: 'none', outline: 'none', color: 'var(--text-main)' }} aria-label="Supply asset" value={supplyAsset} onChange={e => setSupplyAsset(e.target.value)}><option value="XLM">XLM</option></select>
                   </div>
                 </div>
-                <button type="submit" disabled={isSupplying || !supplyAmt} className="submit-btn">{isSupplying ? 'Supplying...' : 'Supply'}</button>
+                <button type="submit" disabled={isSupplying || !supplyAmt || termPool} className="submit-btn">{isSupplying ? 'Supplying...' : 'Supply'}</button>
               </form>
             </div>
 
@@ -211,7 +225,7 @@ export default function Lending() {
               <form onSubmit={handleWithdraw} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
                 <div className="form-group">
                   <label className="form-label">Amount</label>
-                  <input type="number" step="0.01" min="0.01" aria-label="Withdrawal amount" value={withdrawAmt} onChange={e => setWithdrawAmt(e.target.value)} placeholder="0.00" className="form-input large" required disabled={isWithdrawing} />
+                  <input type="number" step="0.0000001" min="0.0000001" aria-label="Withdrawal amount" value={withdrawAmt} onChange={e => setWithdrawAmt(e.target.value)} placeholder="0.00" className="form-input large" required disabled={isWithdrawing} />
                 </div>
                 <button type="submit" disabled={isWithdrawing || !withdrawAmt} className="submit-btn" style={{ backgroundImage: 'linear-gradient(45deg,var(--primary),#0ea5e9)' }}>
                   {isWithdrawing ? 'Withdrawing...' : 'Withdraw'}
@@ -221,16 +235,16 @@ export default function Lending() {
           </div>
 
           <div className="card">
-            <h3 className="card-title">Supply history</h3>
+            <h3 className="card-title">{legacy?'Supply history':'Current supply position'}</h3>
             <div className="table-container">
               <table>
-                <thead><tr><th>ID</th><th>Amount</th><th>APY</th><th>Date</th><th>Status</th></tr></thead>
+                <thead><tr><th>ID</th><th>Amount</th><th>Entry APR</th><th>Date</th><th>Status</th></tr></thead>
                 <tbody>
                   {deposits.length > 0 ? deposits.map((d, i) => (
                     <tr key={i}>
                       <td className="mono" style={{ fontSize: '0.75rem' }}>{d.hash ? <a href={`https://stellar.expert/explorer/testnet/tx/${d.hash}`} target="_blank" rel="noreferrer" style={{ color: 'var(--accent-glow)' }}>{d.id}</a> : d.id}</td>
                       <td style={{ color: 'var(--text-main)', fontWeight: 600 }}>{d.amount} {d.asset}</td>
-                      <td style={{ color: 'var(--primary)' }}>+{d.apy}%</td>
+                      <td style={{ color: 'var(--primary)' }}>{d.apy == null ? '—' : d.apy+'%'}</td>
                       <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>{new Date(d.time).toLocaleDateString()}</td>
                       <td><Status>{d.status}</Status></td>
                     </tr>
@@ -248,20 +262,34 @@ export default function Lending() {
           {/* Collateral Panel */}
           <div className="card" style={{ border: '1px solid rgba(168,85,247,0.2)', background: 'rgba(168,85,247,0.04)' }}>
             <h3 className="card-title" style={{ marginBottom: '1rem' }}>Collateral</h3>
+            {collateralUnit==="USDC" && <>
+              <p className="quiet">Deposit Circle USDC from your Stellar Testnet wallet. Borrow up to 66% of its value in XLM, subject to pool liquidity.</p>
+              <details className="guide"><summary>Collateral and liquidation</summary>
+                <p>Reflector prices both tokens. Above 75% loan-to-value, a liquidator can repay debt in exchange for USDC plus an incentive, even if payments are current. The pool aims to restore a health factor of 1.10.</p>
+                <p style={{overflowWrap:'anywhere'}}>Circle test issuer · {issuer}</p>
+              </details>
+              <div style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:12,margin:'1rem 0'}}>
+                <strong>Available · {ready?decimal(available).replace(/\.?0+$/,''):'—'} USDC</strong>
+                <button className="action-btn" disabled={checking} onClick={checkUsdc}>{ready&&!line?'Enable USDC':'Refresh balance'}</button>
+                {ready&&line&&available===0n&&<a href="https://faucet.circle.com/" target="_blank" rel="noreferrer">Get test USDC ↗</a>}
+              </div>
+              {ready&&!line&&<p className="quiet">Enabling USDC opens a trustline. A Stellar reserve and network fee apply.</p>}
+              {ready&&line&&!line.is_authorized&&<p role="alert">This USDC trustline is not authorized.</p>}
+            </>}
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '1.5rem' }}>
               <div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Collateral Locked</div>
                 <div style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--primary)', marginTop: '0.25rem' }}>
-                  {onChainCollateral !== null ? `${onChainCollateral.toFixed(2)} XLM` : 'Loading...'}
+                  {onChainCollateral !== null ? `${onChainCollateral.toFixed(2)} ${collateralUnit}` : 'Loading...'}
                 </div>
               </div>
               <div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Health Factor</div>
                 <div style={{ fontSize: '1.4rem', fontWeight: 700, marginTop: '0.25rem',
                   color: onChainHealth === null ? 'var(--text-muted)' : onChainHealth >= 1.5 ? 'var(--text-main)' : onChainHealth >= 1.1 ? '#f59e0b' : '#ef4444' }}>
-                  {onChainHealth !== null ? onChainHealth.toFixed(2) : '—'}
+                  {onChainHealth !== null ? (onChainHealth > 1e20 ? 'No debt' : onChainHealth.toFixed(2)) : '—'}
                 </div>
-                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>≥ 1.0 = safe</div>
+                <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Liquidation below 1.0</div>
               </div>
               <div>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Max Borrow</div>
@@ -272,11 +300,11 @@ export default function Lending() {
             </div>
             <form onSubmit={handleDepositCollateral} style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end' }}>
               <div style={{ flex: 1 }}>
-                <label className="form-label">Collateral in XLM</label>
-                <input type="number" step="0.01" min="0.01" aria-label="Collateral amount" value={collateralAmt} onChange={e => setCollateralAmt(e.target.value)}
+                <label className="form-label">Collateral in {collateralUnit}</label>
+                <input type="number" step="0.0000001" min="0.0000001" max={legacy?undefined:decimal(available)} aria-label="Collateral amount" value={collateralAmt} onChange={e => setCollateralAmt(e.target.value)}
                   placeholder="0.00" className="form-input" style={{ marginTop: '0.5rem' }} disabled={isDepositingCollateral} />
               </div>
-              <button type="submit" disabled={isDepositingCollateral || !collateralAmt} className="action-btn"
+              <button type="submit" disabled={isDepositingCollateral || !collateralAmt || termPool || (!legacy&&!available)} className="action-btn"
                 style={{ background: 'rgba(168,85,247,0.1)', borderColor: 'rgba(168,85,247,0.3)', color: 'var(--primary)', padding: '0.75rem 1.25rem', marginBottom: '0' }}>
                 {isDepositingCollateral ? 'Depositing...' : 'Add Collateral'}
               </button>
@@ -285,8 +313,8 @@ export default function Lending() {
             {onChainCollateral > 0 && (
               <div style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--glass-border)', display: 'flex', gap: '0.75rem', alignItems: 'flex-end' }}>
                 <div style={{ flex: 1 }}>
-                  <label className="form-label" style={{ color: '#f59e0b' }}>Withdrawal in XLM</label>
-                  <input type="number" step="0.01" min="0.01" id="withdraw-collateral-input"
+                  <label className="form-label" style={{ color: '#f59e0b' }}>Withdrawal in {collateralUnit}</label>
+                  <input type="number" step="0.0000001" min="0.0000001" id="withdraw-collateral-input"
                     placeholder={`Max: ${onChainCollateral.toFixed(2)}`} className="form-input" style={{ marginTop: '0.5rem' }} />
                 </div>
                 <button className="action-btn" style={{ borderColor: 'rgba(245,158,11,0.3)', color: '#f59e0b', padding: '0.75rem 1.25rem' }}
@@ -296,7 +324,7 @@ export default function Lending() {
                     try {
                       const { poolWithdrawCollateral } = await import('../store/pool_contract.js');
                       const result = await poolWithdrawCollateral(address, amt);
-                      toast.txSuccess(`${amt} XLM collateral withdrawn!`, result.hash);
+                      toast.txSuccess(`${amt} ${collateralUnit} collateral withdrawn!`, result.hash);
                       document.getElementById('withdraw-collateral-input').value = '';
                       const { getCollateral, getHealthFactor, getMaxBorrow } = await import('../store/pool_contract.js');
                       const [col, health, maxB] = await Promise.all([getCollateral(address), getHealthFactor(address), getMaxBorrow(address)]);
@@ -315,16 +343,18 @@ export default function Lending() {
           <div className="card">
             <div className="card-title">Borrow XLM</div>
             <div className="card-subtitle">
-              Borrow XLM against your deposited collateral. Your rate is set by your credit score and the term you choose — better score means lower rate. If you miss a payment, interest increases by 1.5% every 2 days and your credit score drops 5 points per day until repaid.
+              Rates vary with pool use. Add collateral before borrowing. {termPool
+                ? 'The current testnet pool charges 1.5% of the original principal for each full two days overdue.'
+                : 'Late loans incur an extra 10 percentage points annually for seven days, then 15. A liquidator can settle overdue debt after seven days or an unhealthy position earlier.'}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1.5rem' }}>
               <div style={{ padding: '0.75rem', background: 'rgba(0,0,0,0.2)', borderRadius: '10px', border: `1px solid ${borrowRateColor}33` }}>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Borrow Rate</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: borrowRateColor }}>{baseBorrowApy}% APY</div>
+                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: borrowRateColor }}>{baseBorrowApy == null ? '—' : baseBorrowApy+'% APR'}</div>
               </div>
               <div style={{ padding: '0.75rem', background: 'rgba(168,85,247,0.06)', borderRadius: '10px', border: '1px solid rgba(168,85,247,0.12)' }}>
                 <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>Max Borrow</div>
-                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--primary)' }}>{(poolBalance * 0.8).toFixed(2)} XLM</div>
+                <div style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--primary)' }}>{onChainMaxBorrow == null ? '—' : onChainMaxBorrow.toFixed(2)+' XLM'}</div>
               </div>
             </div>
             <form onSubmit={handleBorrow} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -342,46 +372,41 @@ export default function Lending() {
                   </select>
                 </div>
               </div>
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label">Payment Type</label>
-                <select className="form-input" style={{ marginTop: '0.5rem' }} value={paymentType} onChange={e => setPaymentType(e.target.value)} disabled={isBorrowing}>
-                  <option value="One-Time Payment">One-Time Payment</option>
-                  <option value="EMI">Monthly Installment (EMI)</option>
-                </select>
-              </div>
+
               {borrowPreview && (
                 <div style={{ padding: '0.75rem 1rem', background: 'rgba(0,0,0,0.2)', borderRadius: '8px', fontSize: '0.85rem', display: 'flex', justifyContent: 'space-between' }}>
-                  <span style={{ color: 'var(--text-muted)' }}>Total repay (no penalty)</span>
+                  <span style={{ color: 'var(--text-muted)' }}>Estimated at current rate</span>
                   <span style={{ fontWeight: 700 }}>{borrowPreview} XLM</span>
                 </div>
               )}
-              <button type="submit" disabled={isBorrowing || !borrowAmt || activeLoans.length >= 3} className="submit-btn">
-                {isBorrowing ? 'Processing...' : activeLoans.length >= 3 ? 'Max 3 concurrent loans' : 'Request Loan'}
+              <button type="submit" disabled={isBorrowing || !borrowAmt || termPool || !onChainMaxBorrow} className="submit-btn">
+                {isBorrowing ? 'Processing...' : 'Request Loan'}
               </button>
             </form>
           </div>
 
           <div className="card">
             <h3 className="card-title">Loan history</h3>
+            <p className="quiet">{!termPool && "Full repayment allows up to 0.01% plus one stroop for accrued interest. The contract returns any unused amount immediately. "}{legacy?'Legacy history only includes verified local records.':positionError?'Could not refresh positions. Saved records may be outdated.':'Loan records refresh from Stellar every minute.'}</p>
             <div className="table-container" style={{ maxHeight: '480px', overflowY: 'auto' }}>
               <table>
-                <thead><tr><th>ID</th><th>Amount</th><th>Rate</th><th>Due</th><th>Remaining</th><th>Action</th></tr></thead>
+                <thead><tr><th>ID</th><th>Amount</th><th>Opening rate</th><th>Due</th><th>Remaining</th><th>Action</th></tr></thead>
                 <tbody>
                   {loans.length > 0 ? loans.map((loan, i) => {
                     const late = daysLateNow(loan.dueDate);
-                    const currentRepay = calcRepayAmount(loan.amount, loan.apy, loan.term, late);
-                    const remaining = Math.max(0, currentRepay - loan.amountRepaid);
+
+                    const remaining = quotes[loan.id];
                     const isActive = loan.status === 'Active' || loan.status === 'Partial';
-                    const effectiveRate = loan.apy + Math.floor(late / 2) * 1.5;
+                    const effectiveRate = loan.apy;
                     return (
                       <tr key={i}>
-                        <td className="mono" style={{ fontSize: '0.7rem', color: 'var(--accent-glow)' }}>{loan.id.slice(-8)}</td>
+                        <td className="mono" style={{ fontSize: '0.7rem', color: 'var(--accent-glow)' }}>{loan.contract_loan_id || loan.id.slice(-8)}</td>
                         <td style={{ fontWeight: 600 }}>{loan.amount} {loan.asset}</td>
                         <td style={{ color: late > 0 ? '#ef4444' : '#eab308' }}>{effectiveRate.toFixed(1)}%{late > 0 ? '⚠' : ''}</td>
                         <td style={{ fontSize: '0.8rem', color: late > 0 ? '#ef4444' : 'var(--text-muted)', fontWeight: late > 0 ? 700 : 400 }}>
-                          {late > 0 ? `${late}d late` : daysUntil(loan.dueDate)}
+                          {!isActive ? new Date(loan.dueDate).toLocaleDateString() : late > 0 ? `${late}d late` : daysUntil(loan.dueDate)}
                         </td>
-                        <td style={{ fontSize: '0.85rem', fontWeight: 600 }}>{remaining.toFixed(4)} XLM</td>
+                        <td style={{ fontSize: '0.85rem', fontWeight: 600 }}>{!isActive ? '0 XLM' : remaining == null ? '—' : remaining+' XLM'}</td>
                         <td>
                           {isActive ? (
                             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
@@ -443,7 +468,7 @@ export default function Lending() {
                   <span style={{ fontWeight: 700, color: '#22c55e' }}>{fdPayout} {fdAsset}</span>
                 </div>
               )}
-              <button type="submit" disabled={isDepositing || !fdAmt} className="submit-btn" style={{ backgroundImage: 'linear-gradient(45deg,#22c55e,#16a34a)' }}>
+              <button type="submit" disabled={isDepositing || !fdAmt || termPool} className="submit-btn" style={{ backgroundImage: 'linear-gradient(45deg,#22c55e,#16a34a)' }}>
                 {isDepositing ? 'Locking...' : 'Lock in Fixed Deposit'}
               </button>
             </form>

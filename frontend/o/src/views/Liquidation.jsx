@@ -17,33 +17,17 @@ export default function Liquidation() {
     if (!borrowerAddr || borrowerAddr.length < 10) return;
     setLoading(true);
     try {
-      const { getHealthFactor, getCollateral, getLoan } = await import('../store/pool_contract.js');
-      const [health, collateral] = await Promise.all([
-        getHealthFactor(borrowerAddr),
-        getCollateral(borrowerAddr),
-      ]);
-
-      const healthFactor = health !== null ? Number(health) / 10000 : null;
-      const collateralXlm = collateral !== null ? Number(collateral) / 1e7 : 0;
-
-      if (healthFactor !== null && healthFactor < 1.0 && collateralXlm > 0) {
-        // Try to fetch loan 1 (most common case)
-        const loan = await getLoan(borrowerAddr, 1);
-        if (loan) {
-          const principal = Number(loan.principal) / 1e7;
-          const debt = principal * 1.05; // approximate with 5% interest
-          const bonus = debt * 0.05;
-          setPositions(prev => {
-            const exists = prev.find(p => p.borrower === borrowerAddr);
-            if (exists) return prev.map(p => p.borrower === borrowerAddr ? { ...p, healthFactor, collateralXlm, debt, bonus, loanId: Number(loan.id) } : p);
-            return [...prev, { borrower: borrowerAddr, healthFactor, collateralXlm, debt, bonus, loanId: Number(loan.id) }];
-          });
-          toast.warning(`Position found! Health: ${healthFactor.toFixed(2)} — eligible for liquidation`);
-        }
-      } else if (healthFactor !== null && healthFactor >= 1.0) {
-        toast.info(`Position is healthy (${healthFactor.toFixed(2)}). Cannot liquidate.`);
-      } else {
-        toast.info('No active position found for this address.');
+      setPositions([]);
+      const { getHealthFactor, getUserLoans, liquidationQuote } = await import('../store/pool_contract.js');
+      const [health,loans]=await Promise.all([getHealthFactor(borrowerAddr),getUserLoans(borrowerAddr)]);
+      if(health==null || !loans)throw Error('This market cannot quote bounded liquidations.');
+      const now=BigInt(Math.floor(Date.now()/1000));
+      const eligible=loans.filter(l=>l.status[0]==='Active' && now>=l.originated_at+300n &&
+        (health<10000n || now>=l.due_date+604800n));
+      if(!eligible.length)toast.info('No loans eligible for settlement.');
+      for(const loan of eligible){
+        const quote=await liquidationQuote(address,borrowerAddr,loan.id);
+        setPositions(rows=>[...rows,{...quote,healthFactor:Number(health)/10000}]);
       }
     } catch (err) {
       toast.error(`Failed to fetch position: ${err.message}`);
@@ -56,9 +40,9 @@ export default function Liquidation() {
     setLiquidatingId(position.borrower);
     try {
       const { poolLiquidate } = await import('../store/pool_contract.js');
-      const result = await poolLiquidate(address, position.borrower, position.loanId);
+      const result = await poolLiquidate(address, position);
       toast.txSuccess(
-        `Liquidated! You received ${(position.debt + position.bonus).toFixed(2)} XLM collateral (+5% bonus)`,
+        'Settlement confirmed. See the transaction for the exact USDC received.',
         result.hash
       );
       setPositions(prev => prev.filter(p => p.borrower !== position.borrower));
@@ -72,7 +56,7 @@ export default function Liquidation() {
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
       <PageHeading title="Liquidation">Check a borrower’s collateral and outstanding debt before deciding whether to repay a loan.</PageHeading>
       <details className="guide"><summary>How liquidation works</summary>
-        <p>A health factor below 1 signals an undercollateralized loan. Review the debt you would repay and the collateral you would receive before signing.</p>
+        <p>A health factor below 1 signals an undercollateralized loan. A loan seven days overdue also qualifies. Quotes expire after 45 seconds. Review the debt you would repay and the collateral you would receive before signing.</p>
       </details>
       {/* Search */}
       <div className="card" style={{ marginBottom: '2rem' }}>
@@ -109,9 +93,9 @@ export default function Liquidation() {
                 <tr>
                   <th>Borrower</th>
                   <th>Health Factor</th>
-                  <th>Collateral</th>
-                  <th>Debt</th>
-                  <th>Your Bonus</th>
+                  <th>Loan</th>
+                  <th>Maximum paid</th>
+                  <th>Minimum received</th>
                   <th>Action</th>
                 </tr>
               </thead>
@@ -130,9 +114,9 @@ export default function Liquidation() {
                       </span>
                       <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', marginLeft: '4px' }}>/ 1.0</span>
                     </td>
-                    <td style={{ fontWeight: 600, color: '#f59e0b' }}>{pos.collateralXlm.toFixed(4)} XLM</td>
-                    <td style={{ fontWeight: 600, color: '#ef4444' }}>{pos.debt.toFixed(4)} XLM</td>
-                    <td style={{ fontWeight: 700, color: '#10b981' }}>+{pos.bonus.toFixed(4)} XLM</td>
+                    <td style={{ fontWeight: 600, color: '#f59e0b' }}>#{String(pos.loanId)}</td>
+                    <td style={{ fontWeight: 600, color: '#ef4444' }}>{pos.cap} XLM</td>
+                    <td style={{ fontWeight: 700, color: '#10b981' }}>{pos.minimum} USDC</td>
                     <td>
                       <button
                         onClick={() => handleLiquidate(pos)}

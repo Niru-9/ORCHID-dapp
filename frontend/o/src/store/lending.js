@@ -16,7 +16,7 @@
  *  - Borrow APY: 12–19% depending on term and payment type
  *  - Late penalty: +1.5% per 2 days overdue (additive on top of base rate)
  *  - Fixed deposit APY: 5–15% depending on lock term
- *  - Supply APY: dynamic — 80% of (avg borrow rate × utilization), min 3%
+ *  - Supply APY: dynamic — 80% of (avg borrow rate × utilization), zero when idle
  *  - Credit score: -5/day late, +20 on-time repay, +10 early repay
  */
 
@@ -45,21 +45,6 @@ export const FD_APY = {
   1095: 12.5,   // 3 years
   1825: 15.0,   // 5 years
 };
-
-/**
- * calcSupplyApy — computes the dynamic supply APY for lenders.
- * Formula: avg_borrow_rate × utilization × 0.8
- * (Lenders earn 80% of what borrowers pay; protocol keeps 20%)
- * Floor: 3% — always rewards suppliers even at low utilization.
- *
- * @param poolUtilization - % of pool currently lent out (0–100)
- * @param avgBorrowRate   - average borrow rate across active loans
- */
-export function calcSupplyApy(poolUtilization, avgBorrowRate = 14.0) {
-  const util = Math.min(100, Math.max(0, poolUtilization)) / 100;
-  const raw = avgBorrowRate * util * 0.8;
-  return Math.max(3.0, +raw.toFixed(1));
-}
 
 // Minimum credit score required to take a new loan
 export const CREDIT_GATE = 400;
@@ -130,19 +115,18 @@ export const useLendingStore = create(
       loans: [],          // all borrow records (active + historical)
       deposits: [],       // supply contributions
       fixedDeposits: [],  // fixed deposit records
-      creditScore: 800,   // starts at max, changes with repayment behavior
+      creditScore: null, supplyApy: null, borrowRate: null,
 
       // ── Pool snapshot (fetched from contract) ─────────────────────────────
-      poolBalance: 0,     // total XLM currently in the pool
-      poolUtilization: 0, // % of pool currently lent out (0–100)
+      poolBalance: null, poolFree: null,     // total XLM currently in the pool
+      poolUtilization: null, // % of pool currently lent out (0–100)
 
       // ─────────────────────────────────────────────────────────────────────
       // recordSupply — called AFTER the on-chain deposit tx is confirmed.
       // Saves the supply record locally with the dynamic APY at time of deposit.
       // ─────────────────────────────────────────────────────────────────────
       recordSupply: (hash, amount, asset) => {
-        const { poolUtilization } = get();
-        const dynamicApy = calcSupplyApy(poolUtilization); // APY at time of deposit
+        const dynamicApy = get().supplyApy;
         const record = {
           id: `SUP-${Date.now()}`,
           hash,
@@ -210,27 +194,15 @@ export const useLendingStore = create(
 
       // ─────────────────────────────────────────────────────────────────────
       // recordBorrow — called AFTER the on-chain borrow tx is confirmed.
-      // Calculates the interest rate based on credit score, term, and payment type.
-      // Credit score drops by 5 when a new loan is opened.
-      // ─────────────────────────────────────────────────────────────────────
-      recordBorrow: (hash, amount, asset, termDays, paymentType) => {
-        const { creditScore } = get();
-
-        // Users below the credit gate get the maximum penalty rate
-        let baseApy;
-        if (creditScore < CREDIT_GATE) {
-          baseApy = 22.0; // max penalty rate for low-credit borrowers
-        } else {
-          const rateTable = BORROW_BASE_APY[termDays] ?? BORROW_BASE_APY[90];
-          baseApy = rateTable[paymentType] ?? rateTable['One-Time Payment'];
-        }
-
+      recordBorrow: (hash, amount, asset, termDays, paymentType, address, rate) => {
+        const baseApy = rate;
         const dueDate = new Date(Date.now() + termDays * MS_PER_DAY).toISOString();
         const repayAmount = calcRepayAmount(parseFloat(amount), baseApy, termDays, 0);
 
         const loan = {
           id: `LOAN-${Date.now()}`,
           hash,
+          borrower: address, pool: import.meta.env.VITE_POOL_CONTRACT_ID,
           contract_loan_id: null, // filled in by borrowFunds after contract returns loan_id
           type: 'Borrow',
           amount: parseFloat(amount),
@@ -247,7 +219,7 @@ export const useLendingStore = create(
 
         set((s) => ({
           loans: [loan, ...s.loans],
-          creditScore: clamp(s.creditScore - 5, 300, 800), // opening a loan slightly lowers score
+
         }));
 
         return loan;
@@ -269,7 +241,7 @@ export const useLendingStore = create(
       // recordRepayment — called AFTER the on-chain repay tx is confirmed.
       // Recalculates total owed with any late penalties, updates credit score.
       // ─────────────────────────────────────────────────────────────────────
-      recordRepayment: (loanId, paidAmount, hash) => {
+      recordRepayment: (loanId, paidAmount, hash, confirmed) => {
         const { loans } = get();
         const loan = loans.find((l) => l.id === loanId);
         if (!loan) throw new Error('Loan not found');
@@ -278,15 +250,9 @@ export const useLendingStore = create(
         const now = new Date();
         const due = new Date(loan.dueDate);
         const daysLate = Math.max(0, Math.ceil((now - due) / MS_PER_DAY));
-        const isEarly = now < due;
-
-        // Recalculate total owed with any accumulated late penalties
-        const effectiveRepay = calcRepayAmount(loan.amount, loan.apy, loan.term, daysLate);
-        const newAmountRepaid = loan.amountRepaid + parseFloat(paidAmount);
-        const isFullyRepaid = newAmountRepaid >= effectiveRepay - 0.0000001; // float tolerance
-
-        const delta = creditDelta(daysLate, isEarly);
-
+        const newAmountRepaid = Number(confirmed.amount_repaid) / 1e7;
+        const isFullyRepaid = confirmed.status[0] === 'Repaid';
+        const effectiveRepay = isFullyRepaid ? newAmountRepaid : loan.repayAmount;
         set((s) => ({
           loans: s.loans.map((l) =>
             l.id === loanId
@@ -301,41 +267,14 @@ export const useLendingStore = create(
                 }
               : l
           ),
-          creditScore: clamp(s.creditScore + delta, 300, 800),
+
         }));
 
-        return { isFullyRepaid, effectiveRepay, daysLate, delta };
-      },
-
-      // ─────────────────────────────────────────────────────────────────────
-      // tickPenalties — call periodically to update overdue loan interest.
-      // Recalculates repayAmount for all active/partial loans that are past due.
-      // Also deducts -5 credit score per overdue loan per call.
-      // ─────────────────────────────────────────────────────────────────────
-      tickPenalties: () => {
-        const now = new Date();
-        set((s) => {
-          let scoreDelta = 0;
-          const loans = s.loans.map((loan) => {
-            if (loan.status !== 'Active' && loan.status !== 'Partial') return loan;
-            const due = new Date(loan.dueDate);
-            if (now <= due) return loan; // not overdue yet
-
-            const daysLate = Math.ceil((now - due) / MS_PER_DAY);
-            const newRepay = calcRepayAmount(loan.amount, loan.apy, loan.term, daysLate);
-            if (!loan.daysLate) scoreDelta -= 5; // Once when this loan first becomes overdue.
-            return { ...loan, repayAmount: newRepay, daysLate };
-          });
-          return {
-            loans,
-            creditScore: clamp(s.creditScore + scoreDelta, 300, 800),
-          };
-        });
+        return { isFullyRepaid, effectiveRepay, daysLate };
       },
 
       // ─────────────────────────────────────────────────────────────────────
       // fetchPoolBalance — fetches live pool stats from the Soroban contract.
-      // Falls back to Horizon custody wallet balance if contract is unreachable.
       // Updates poolBalance (total XLM in pool) and poolUtilization (% lent out).
       // ─────────────────────────────────────────────────────────────────────
       fetchPoolBalance: async () => {
@@ -347,62 +286,26 @@ export const useLendingStore = create(
             getBorrowRate(),
           ]);
 
-          if (stats) {
-            // Contract stores amounts in stroops — convert to XLM
-            const totalSupplied = Number(stats.total_supplied ?? 0) / 1e7;
-            const totalBorrowed = Number(stats.total_borrowed ?? 0) / 1e7;
-            const utilization = totalSupplied > 0
-              ? Math.min(100, Math.round((totalBorrowed / totalSupplied) * 100))
-              : 0;
-            set({ poolBalance: totalSupplied, poolUtilization: utilization });
-          }
+          if (stats?.total_supplied == null || stats.total_borrowed == null) throw Error("Missing pool state");
+          const totalSupplied = Number(stats.total_supplied) / 1e7;
+          const totalBorrowed = Number(stats.total_borrowed) / 1e7;
+          set({
+            poolBalance: totalSupplied,
+            poolFree: Number(stats.total_supplied - stats.total_borrowed) / 1e7,
+            poolUtilization: totalSupplied ? +(100 * totalBorrowed / totalSupplied).toFixed(2) : 0,
+            supplyApy: supplyApyRaw == null ? null : Number(supplyApyRaw)/100,
+            borrowRate: borrowRateRaw == null ? null : Number(borrowRateRaw)/100,
+          });
         } catch (_) {
-          // Fallback: read the custody wallet balance from Horizon
-          const poolAddr = import.meta.env.VITE_POOL_ADDRESS;
-          if (!poolAddr) return;
-          try {
-            const res = await fetch(
-              `${import.meta.env.VITE_HORIZON_URL || 'https://horizon-testnet.stellar.org'}/accounts/${poolAddr}`
-            );
-            if (!res.ok) return;
-            const data = await res.json();
-            const native = data.balances?.find((b) => b.asset_type === 'native');
-            const balance = parseFloat(native?.balance || 0);
-            const { loans } = get();
-            // Estimate utilization from local loan records
-            const activeDebt = loans
-              .filter((l) => l.status === 'Active' || l.status === 'Partial')
-              .reduce((acc, l) => acc + l.amount - l.amountRepaid, 0);
-            const utilization = balance > 0
-              ? Math.min(100, Math.round((activeDebt / (balance + activeDebt)) * 100))
-              : 0;
-            set({ poolBalance: balance, poolUtilization: utilization });
-          } catch (_) { /* silent */ }
+          set({ poolBalance:null, poolFree:null, poolUtilization:null, supplyApy:null, borrowRate:null });
         }
       },
 
       // ─────────────────────────────────────────────────────────────────────
-      // validateBorrow — checks all conditions before allowing a borrow.
-      // Throws a descriptive error if any condition fails.
-      // ─────────────────────────────────────────────────────────────────────
-      validateBorrow: (amount) => {
-        const { poolBalance, loans, creditScore } = get();
-        const activeDebt = loans
-          .filter((l) => l.status === 'Active' || l.status === 'Partial')
-          .reduce((acc, l) => acc + (l.amount - l.amountRepaid), 0);
-
-        if (creditScore < CREDIT_GATE)
-          throw new Error(`Credit score too low (${creditScore}). Minimum required: ${CREDIT_GATE}. Repay existing loans to improve your score.`);
-        if (parseFloat(amount) <= 0)
-          throw new Error('Invalid amount');
-        if (parseFloat(amount) > poolBalance * 0.8)
-          throw new Error(`Max borrow is 80% of pool liquidity (${(poolBalance * 0.8).toFixed(2)} XLM)`);
-        if (loans.filter(l => l.status === 'Active').length >= 3)
-          throw new Error('Maximum 3 concurrent active loans');
-      },
     }),
     {
       name: 'orchid-lending-v1',
+      merge: (saved,current) => ({ ...current, loans:saved?.loans ?? [], deposits:saved?.deposits ?? [], fixedDeposits:saved?.fixedDeposits ?? [] }),
       storage: {
         getItem: (name) => {
           const str = localStorage.getItem(name);
@@ -418,9 +321,8 @@ export const useLendingStore = create(
         loans: s.loans,
         deposits: s.deposits,
         fixedDeposits: s.fixedDeposits,
-        creditScore: s.creditScore,
-        poolBalance: s.poolBalance,
-        poolUtilization: s.poolUtilization,
+
+
       }),
     }
   )

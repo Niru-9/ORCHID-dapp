@@ -6,11 +6,11 @@
  *
  * Used for:
  *  - Confirming an escrow has been resolved before updating Redis
- *  - Checking Mode A (terminal status) vs Mode B (EscrowResolved flag) resolution
+ *  - Checking transaction receipts and panel membership
  */
 
 const StellarSdk = require('@stellar/stellar-sdk');
-const { Contract, TransactionBuilder, Networks, BASE_FEE, nativeToScVal, scValToNative } = StellarSdk;
+const { Account, Contract, TransactionBuilder, Networks, BASE_FEE, nativeToScVal, scValToNative } = StellarSdk;
 
 // Soroban RPC endpoint — the gateway for smart contract reads on Stellar
 const SOROBAN_RPC_URL = process.env.SOROBAN_RPC_URL || 'https://soroban-testnet.stellar.org';
@@ -18,6 +18,10 @@ const ESCROW_CONTRACT_ID = process.env.ESCROW_CONTRACT_ID;
 const NETWORK_PASSPHRASE = Networks.TESTNET;
 
 // Connect to the Soroban RPC node — all contract reads go through here
+const simulationSource = () => new Account('GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF', '0');
+function terminalStatus(value) {
+  return ['Released','AutoReleased','Refunded','Cancelled'].includes(Array.isArray(value) ? value[0] : value);
+}
 const server = new StellarSdk.rpc.Server(SOROBAN_RPC_URL);
 
 /**
@@ -35,24 +39,7 @@ async function getEscrowState(escrowId) {
     // Convert the JS number to a Soroban-compatible u64 ScVal
     const escrowIdScVal = nativeToScVal(escrowId, { type: 'u64' });
 
-    // We need a source account to build the transaction structure,
-    // but since this is a simulation, the account doesn't need to be real or funded.
-    const { Keypair } = StellarSdk;
-    const dummyKeypair = Keypair.random();
-    const dummyAccount = await server.getAccount(dummyKeypair.publicKey()).catch(() => null);
-    
-    // If the random keypair doesn't exist on-chain, use a minimal placeholder object
-    let sourceAccount;
-    if (!dummyAccount) {
-      sourceAccount = {
-        accountId: () => dummyKeypair.publicKey(),
-        sequenceNumber: () => '0',
-        incrementSequenceNumber: () => {},
-      };
-    } else {
-      sourceAccount = dummyAccount;
-    }
-    
+    const sourceAccount = simulationSource();
     // Build a transaction that calls `get_escrow` on the contract
     let transaction = new TransactionBuilder(sourceAccount, {
       fee: BASE_FEE,
@@ -76,10 +63,8 @@ async function getEscrowState(escrowId) {
       // Convert the raw Soroban ScVal back into a plain JS object
       const escrow = scValToNative(result);
       
-      // Status enum from the contract: 1 = Resolved
-      const isResolved = escrow.status === 1 || escrow.status === 'Resolved';
-      
-      return { success: true, resolved: isResolved, status: escrow.status, escrow };
+      if (!escrow) return { success: false, error: 'Escrow unavailable' };
+      return { success: true, resolved: terminalStatus(escrow.status), status: escrow.status, escrow };
     }
 
     return { success: false, error: 'No result returned' };
@@ -89,105 +74,50 @@ async function getEscrowState(escrowId) {
   }
 }
 
-/**
- * checkIsResolvedFlag — checks the lightweight `is_resolved` boolean on the contract.
- * This flag is set when resolve_dispute is called (Mode B dispute path).
- * Faster than fetching the full escrow state.
- *
- * @param {number} escrowId
- * @returns {Promise<boolean>} — true if the EscrowResolved flag is set
- */
-async function checkIsResolvedFlag(escrowId) {
+async function readAmount(address, method, arg) {
+  const tx = new TransactionBuilder(simulationSource(), {
+    fee: BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE,
+  }).addOperation(new Contract(address).call(method,arg)).setTimeout(30).build();
+  const response = await server.simulateTransaction(tx);
+  if (StellarSdk.rpc.Api.isSimulationError(response) || !response.result?.retval) throw Error('Read failed');
+  const value = scValToNative(response.result.retval);
+  if (typeof value !== 'bigint' || value < 0n) throw Error('Invalid amount');
+  return value;
+}
+
+// Advisory coordination only. Derive every priority input from contract reads.
+async function getIntentContext(escrowId, caller) {
+  const state = await module.exports.getEscrowState(escrowId);
+  if (!state.success || !Array.isArray(state.escrow?.arbitrators)) return null;
+  if (state.resolved) return {resolved:true};
+  const status = Array.isArray(state.status) ? state.status[0] : state.status;
+  if (status !== 'Disputed') return {inactive:true};
+  const assigned = state.escrow.arbitrators.includes(caller);
+  const wallet = new StellarSdk.Address(caller).toScVal();
   try {
-    const contract = new Contract(ESCROW_CONTRACT_ID);
-    const escrowIdScVal = nativeToScVal(escrowId, { type: 'u64' });
-
-    // Dummy keypair — only needed to satisfy the transaction builder, not for signing
-    const { Keypair } = StellarSdk;
-    const dummyKeypair = Keypair.random();
-    
-    const sourceAccount = {
-      accountId: () => dummyKeypair.publicKey(),
-      sequenceNumber: () => '0',
-      incrementSequenceNumber: () => {},
-    };
-    
-    // Call `is_resolved` — a lightweight boolean check on the contract
-    let transaction = new TransactionBuilder(sourceAccount, {
-      fee: BASE_FEE,
-      networkPassphrase: NETWORK_PASSPHRASE,
-    })
-      .addOperation(contract.call('is_resolved', escrowIdScVal))
-      .setTimeout(30)
-      .build();
-
-    const simulated = await server.simulateTransaction(transaction);
-    
-    // If simulation fails, treat as not resolved (safe default — don't falsely mark as done)
-    if (StellarSdk.rpc.Api.isSimulationError(simulated)) return false;
-
-    const result = simulated.result?.retval;
-    if (result) return scValToNative(result) === true;
-
-    return false;
-  } catch (error) {
-    console.error(`Error checking is_resolved flag for escrow ${escrowId}:`, error.message);
-    return false;
+    const [balance,stake,pool] = await Promise.all([
+      readAmount(StellarSdk.Asset.native().contractId(NETWORK_PASSPHRASE),'balance',wallet),
+      assigned ? readAmount(ESCROW_CONTRACT_ID,'get_arbiter_stake',wallet) : 0n,
+      state.escrow.use_arbitration === true
+        ? readAmount(ESCROW_CONTRACT_ID,'get_dispute_fee_pool',nativeToScVal(escrowId,{type:'u64'})) : 0n,
+    ]);
+    const reward = pool < 500000n ? pool : (pool / 20n > 500000n ? pool / 20n : 500000n);
+    if (stake > BigInt(Number.MAX_SAFE_INTEGER) || reward > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+    return {assigned, stake:Number(stake), balance:balance.toString(), reward:Number(reward)};
+  } catch {
+    return null;
   }
 }
-
-/**
- * verifyEscrowResolved — the main function called by the backend to confirm
- * an escrow is fully resolved before updating Redis state.
- *
- * An escrow is considered resolved if EITHER:
- *  1. Status is terminal (Mode A): "Released", "Refunded", or "Cancelled"
- *  2. EscrowResolved flag is set (Mode B): resolve_dispute was called on-chain
- *
- * This dual-check ensures both escrow modes are correctly detected.
- *
- * @param {number} escrowId
- * @returns {Promise<boolean>}
- */
-async function verifyEscrowResolved(escrowId) {
-  // Step 1: Fetch the full escrow state from the contract
-  const state = await getEscrowState(escrowId);
-  
-  if (!state.success || !state.escrow) {
-    console.log(JSON.stringify({
-      event: 'VERIFICATION_FAILED',
-      escrow_id: escrowId,
-      reason: 'Failed to fetch escrow state',
-      error: state.error,
-    }));
-    return false;
-  }
-  
-  // Step 2: Extract status — Soroban returns enums as arrays: ["Released"], ["Disputed"], etc.
-  const status = Array.isArray(state.escrow.status) ? state.escrow.status[0] : state.escrow.status;
-  
-  // Step 3: Check if status is terminal (Mode A resolution path)
-  const terminalStatuses = ['Released', 'Refunded', 'Cancelled'];
-  const isTerminalState = terminalStatuses.includes(status);
-  
-  // Step 4: Check EscrowResolved flag (Mode B dispute resolution path)
-  const isResolvedFlag = await checkIsResolvedFlag(escrowId);
-  
-  // Step 5: Resolved if EITHER condition is true
-  const finalResult = isTerminalState || isResolvedFlag;
-  
-  // Step 6: Structured log — useful for tracing resolution flow in production
-  console.log(JSON.stringify({
-    event: 'ESCROW_VERIFICATION',
-    escrow_id: escrowId,
-    status,
-    is_terminal_state: isTerminalState,
-    is_resolved_flag: isResolvedFlag,
-    final_result: finalResult,
-    mode: state.escrow.use_arbitration ? 'B' : 'A',
-  }));
-  
-  return finalResult;
+async function resolutionReceipt(id, caller, hash) {
+  const tx = await server.getTransaction(hash);
+  if (tx.status === 'NOT_FOUND') return {pending:true};
+  const proof = require('./resolution').matchResolution(tx, hash, ESCROW_CONTRACT_ID, id, caller);
+  if (!proof) return null;
+  const state = await module.exports.getEscrowState(id);
+  if (!state.success) throw Error('State unavailable');
+  const status = Array.isArray(state.status) ? state.status[0] : state.status;
+  if (status !== (proof.outcome === 'release' ? 'Released' : 'Refunded')) return null;
+  return proof;
 }
 
-module.exports = { getEscrowState, verifyEscrowResolved, checkIsResolvedFlag };
+module.exports = { resolutionReceipt, getIntentContext, terminalStatus, getEscrowState };

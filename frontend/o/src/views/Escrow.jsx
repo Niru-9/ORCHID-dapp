@@ -32,7 +32,7 @@ import {
   contractGetRole,
   contractDispute,
   contractRegisterArbiter,
-  contractGetArbiters,
+  contractGetArbiters, contractEntryStake,
 } from '../store/escrow_contract';
 import ConfirmModal from '../components/ConfirmModal';
 
@@ -57,6 +57,8 @@ export default function Escrow() {
   const [loadingOnChain, setLoadingOnChain] = useState(false);
   const [votingEscrow, setVotingEscrow] = useState(null);
   const [voteDecision, setVoteDecision] = useState('Release');
+  const [entryStake,setEntryStake] = useState(null);
+  useEffect(()=>{ if (!namedPanel) contractEntryStake().then(setEntryStake).catch(()=>setEntryStake(null)); },[]);
   const [arbiterStake, setArbiterStake] = useState('');
   const [isRegisteringArbiter, setIsRegisteringArbiter] = useState(false);
   const [availableArbiters, setAvailableArbiters] = useState([]);
@@ -295,20 +297,20 @@ export default function Escrow() {
           <div className="card">
             <h3 className="card-title">Register as Arbiter</h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: '1.5rem', lineHeight: 1.6 }}>
-              Stake XLM to join the arbiter pool. The protocol assigns arbitrators automatically based on stake, reputation, and randomness — you cannot be hand-picked by buyers. Selection is probabilistic and cannot be influenced by users. Pool capped at 75 arbiters. Max 25% stake per arbiter.
+              Arbiters earn a share of dispute fees for majority votes. Missing a vote or voting with the minority can reduce your stake.
             </p>
             <div style={{ padding: '1rem', background: 'rgba(168,85,247,0.05)', borderRadius: '10px', border: '1px solid rgba(168,85,247,0.15)', marginBottom: '1.5rem' }}>
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 600 }}>Minimum Stake</div>
-              <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#a855f7', marginTop: '0.25rem' }}>500 XLM</div>
-              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>5,000,000,000 stroops — must exceed expected dispute gain</div>
+              <div style={{ fontSize: '1.4rem', fontWeight: 700, color: '#a855f7', marginTop: '0.25rem' }}>{entryStake == null ? '—' : entryStake+' XLM'}</div>
+              <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '0.25rem' }}>{entryStake === 50 && 'Below 500 XLM, you can serve on one case at a time worth up to 50 XLM.'}</div>
             </div>
             <form onSubmit={handleRegisterArbiter} style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
               <div className="form-group">
                 <label className="form-label">Stake Amount (XLM)</label>
-                <input type="number" step="1" min="500" value={arbiterStake} onChange={e => setArbiterStake(e.target.value)}
-                  placeholder="500" className="form-input" required disabled={isRegisteringArbiter} />
+                <input type="number" step="1" min={entryStake ?? undefined} value={arbiterStake} onChange={e => setArbiterStake(e.target.value)}
+                  placeholder={String(entryStake ?? "")} className="form-input" required disabled={isRegisteringArbiter} />
               </div>
-              <button type="submit" disabled={isRegisteringArbiter || !arbiterStake} className="submit-btn">
+              <button type="submit" disabled={!entryStake || isRegisteringArbiter || !arbiterStake} className="submit-btn">
                 {isRegisteringArbiter ? 'Registering...' : 'Register as Arbiter'}
               </button>
             </form>
@@ -317,8 +319,8 @@ export default function Escrow() {
             <h3 className="card-title">How Arbitration Works</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginTop: '0.5rem' }}>
               {[
-                ['01', 'Register', 'Stake XLM to join the arbiter pool. Your address becomes eligible for protocol assignment based on stake, reputation, and randomness.'],
-                ['02', 'Get Assigned', 'When a Mode B escrow is created, the protocol assigns arbitrators automatically based on stake weight and reputation score. You cannot be hand-picked — this prevents collusion.'],
+                ['01', 'Register', 'Stake XLM to join the arbiter pool. Your address becomes eligible for protocol assignment based on stake, reputation and availability.'],
+                ['02', 'Get Assigned', 'The contract checks panel availability before funding and chooses arbiters when a dispute opens.'],
                 ['03', 'Vote', 'If a dispute is raised, you vote Release (pay seller) or Refund (pay buyer). One vote per escrow.'],
                 ['04', 'Finalize', 'Once majority is reached, anyone calls finalize. The contract executes — no override possible.'],
               ].map(([step, title, desc]) => (

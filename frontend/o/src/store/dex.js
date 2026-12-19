@@ -4,6 +4,14 @@ export const issuer='GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
 export const endpoint='https://horizon-testnet.stellar.org';
 const horizon=new Horizon.Server(endpoint,{timeout:12000});
 const usdc=new Asset('USDC',issuer);
+export function circleLine(balances=[]){
+  return balances.find(b=>b.asset_code==='USDC' && b.asset_issuer===issuer);
+}
+export function availableUsdc(line){
+  if(!line?.is_authorized)return 0n;
+  const available=units(line.balance)-units(line.selling_liabilities??'0');
+  return available>0n?available:0n;
+}
 const xlm=Asset.native();
 const scale=10000000n;
 export function units(value){
@@ -31,7 +39,7 @@ export function routeQuote(records,amount,sellXlm){
 
 export function prepareSwap(account,ledger,quote,expires){
   const address=account.accountId();
-  const line=account.balances.find(b=>b.asset_code==='USDC' && b.asset_issuer===issuer);
+  const line=circleLine(account.balances);
   const native=account.balances.find(b=>b.asset_type==='native');
   const addTrust=!line && quote.sellXlm;
   if(!line && !addTrust) throw Error('This wallet has no testnet USDC from the selected issuer.');

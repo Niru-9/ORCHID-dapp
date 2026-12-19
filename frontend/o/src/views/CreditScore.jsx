@@ -1,3 +1,5 @@
+import {termPool} from '../store/testnetContracts';
+import {useWalletStore} from '../store/wallet';
 import {Link} from 'react-router-dom';
 import {ArrowUpRight, CalendarClock, CheckCircle2, Landmark} from 'lucide-react';
 import {useLendingStore, CREDIT_GATE} from '../store/lending';
@@ -8,17 +10,19 @@ const bands = [[300,'Very poor'],[400,'Poor'],[540,'Fair'],[640,'Good'],[720,'Ex
 const date = value => new Date(value).toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'});
 
 export default function CreditScore(){
-  const {creditScore,loans}=useLendingStore();
+  const {address}=useWalletStore();
+  const {creditScore,loans:history}=useLendingStore();
+  const loans=history.filter(l=>l.borrower===address && l.pool===import.meta.env.VITE_POOL_CONTRACT_ID);
   const score=Number.isFinite(creditScore)?creditScore:null;
   const current=bands.findLast(([floor])=>score>=floor);
   const active=loans.filter(l=>['Active','Partial'].includes(l.status));
   const overdue=active.filter(l=>new Date(l.dueDate)<new Date());
   const paid=loans.filter(l=>l.status==='Completed');
-  const onTime=paid.filter(l=>l.paidAt && new Date(l.paidAt)<=new Date(l.dueDate));
+  const onTime=paid.filter(l=>!l.liquidated && (termPool ? l.paidAt && new Date(l.paidAt)<=new Date(l.dueDate) : l.daysLate===0));
   const eligible=score>=CREDIT_GATE;
   return <>
     <PageHeading title="Credit score" action={<Link to="/lending?tab=borrow">Lending <ArrowUpRight size={16}/></Link>}>
-      Your Orchid score and repayment history on this device.
+      Your pool score and this wallet’s repayment history.
     </PageHeading>
     <section className="credit-sheet">
       <div className="score-summary">
@@ -41,7 +45,7 @@ export default function CreditScore(){
     {overdue.length>0 && <Link className="position-warning" to="/lending?tab=borrow">Review overdue loans in Lending →</Link>}
     <details className="credit-guide">
       <summary>How your score works</summary>
-      <p className="quiet">Opening a loan reduces the local score by five points. Early and on-time repayments can raise it. Overdue loans can lower it. Collateral and available liquidity also affect borrowing.</p>
+      <p className="quiet">{termPool ? 'The testnet pool deducts five points at borrowing and reduces scores on liquidation. Late repayment still earns five points in this version.' : 'Late loans cost 40 points, rising to 80 after seven days. A liquidation costs 100 points instead. Overdue balances block new borrowing.'}</p>
       {bands.map(([floor,label],i)=><div className="position" key={floor}><span>{label}</span><strong>{floor}–{i===bands.length-1?800:bands[i+1][0]-1}</strong></div>)}
     </details>
     <section className="credit-history">

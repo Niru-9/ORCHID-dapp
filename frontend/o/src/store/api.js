@@ -9,7 +9,7 @@
  */
 
 // Base URL pulled from .env — falls back to the Render deployment
-const BASE = import.meta.env.VITE_API_URL || 'https://orchid-dapp.onrender.com';
+import {API_BASE as BASE, walletProof} from './walletProof';
 
 /**
  * Internal helper — sends a POST request with a JSON body.
@@ -41,8 +41,8 @@ export const api = {
    * Adds the address to the backend DB for unique node counting.
    * Returns { total_nodes } — the current count of unique wallets.
    */
-  registerWallet: (wallet_address) =>
-    post('/api/users/register', { wallet_address }),
+  registerWallet: async (wallet_address) =>
+    post('/api/users/register', { wallet_address, proof: await walletProof(wallet_address, 'register') }),
 
   /**
    * recordTx — called after every confirmed on-chain transaction.

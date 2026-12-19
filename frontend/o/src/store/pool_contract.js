@@ -1,4 +1,6 @@
+import {units,decimal} from './dex';
 import {termPool} from './testnetContracts';
+import {checkMarket} from './stellarMarket';
 /**
  * Orchid Pool Contract Client
  * ────────────────────────────
@@ -22,6 +24,7 @@ import {
   Account,
   TransactionBuilder,
   Networks,
+  StrKey,
   nativeToScVal,
   Address,
   Operation,
@@ -59,7 +62,7 @@ function u64Val(n)      { return xdr.ScVal.scvU64(xdr.Uint64.fromString(String(n
  * 1 XLM = 10,000,000 stroops.
  */
 function i128Val(xlm)   {
-  const stroops = BigInt(Math.round(parseFloat(xlm) * 1e7));
+  const stroops = units(typeof xlm === 'number' ? xlm.toFixed(7) : xlm);
   return nativeToScVal(stroops, { type: 'i128' });
 }
 
@@ -81,6 +84,10 @@ function i128Val(xlm)   {
 async function invoke(caller, method, args) {
   if (!CONTRACT_ID) throw new Error('Pool contract not configured — set VITE_POOL_CONTRACT_ID in Vercel env vars');
   if (!rpc) throw new Error('RPC not initialized');
+  if (termPool && ['deposit','deposit_collateral','create_fd','borrow'].includes(method))
+    throw Error('New positions are closed on the legacy pool. Existing loans and withdrawal requests remain accessible.');
+  if (!termPool && ['deposit','deposit_collateral','withdraw_collateral','borrow','liquidate_capped'].includes(method))
+    checkMarket(...await Promise.all(['debt_asset','collateral_asset','feed_config'].map(m=>readOnly(m,[]))));
 
   if(method==='early_withdraw_fd') throw Error('Early withdrawal is unavailable on this deployment.');
   if(!termPool && ['create_fd','claim_fd'].includes(method)) throw Error('This pool has no verified term deposit interface.');
@@ -155,8 +162,10 @@ async function readOnly(method, args) {
       .setTimeout(60)
       .build();
     const sim = await rpc.simulateTransaction(tx);
-    if (SorobanRpc.Api.isSimulationSuccess(sim) && sim.result?.retval)
+    if (SorobanRpc.Api.isSimulationSuccess(sim) && sim.result?.retval) {
+      if(method==='get_supply_position' && sim.result.retval.switch().name==='scvVoid') return undefined;
       return scValToNative(sim.result.retval);
+    }
   } catch { /* silent — read failures are non-critical */ }
   return null;
 }
@@ -221,7 +230,7 @@ export async function poolBorrow(borrowerAddress, amountXlm, termDays) {
   ]);
   // Decode the returned loan ID from the contract result
   const loanId = result.result ? scValToNative(result.result) : null;
-  return { hash: result.hash, loan_id: loanId };
+  return { hash: result.hash, loan_id: loanId?.toString() ?? null };
 }
 
 /**
@@ -242,11 +251,25 @@ export async function poolRepay(borrowerAddress, loanId, amountXlm) {
  * Called by a liquidator when a borrower's health factor drops below 1.
  * Liquidator receives a bonus for executing the liquidation.
  */
-export async function poolLiquidate(liquidatorAddress, borrowerAddress, loanId) {
-  return invoke(liquidatorAddress, 'liquidate', [
-    addrVal(liquidatorAddress),
-    addrVal(borrowerAddress),
-    u64Val(loanId),
+export async function liquidationQuote(actor,borrower,loanId) {
+  if(termPool) throw Error('Bounded settlement requires the new market.');
+  const tx=new TransactionBuilder(new Account(actor,'0'),{fee:BASE_FEE,networkPassphrase:NET_PASS})
+    .addOperation(Operation.invokeContractFunction({contract:CONTRACT_ID,function:'liquidate',
+      args:[addrVal(actor),addrVal(borrower),u64Val(loanId)]})).setTimeout(45).build();
+  const sim=await rpc.simulateTransaction(tx);
+  if(!sim.result||sim.error||sim.restorePreamble)throw Error('Unable to simulate settlement. Check your XLM balance, USDC trustline and loan eligibility.');
+  const event=sim.events.map(x=>x.event()).find(e=>e.type().name==='contract' && e.contractId() &&
+    StrKey.encodeContract(e.contractId())===CONTRACT_ID && e.body().v0().topics().length &&
+    scValToNative(e.body().v0().topics()[0])==='liquidate');
+  if(!event)throw Error('No verified settlement quote.');
+  const [who,id,pay,seize]=scValToNative(event.body().v0().data());
+  if(who!==borrower||id!==BigInt(loanId)||pay<=0n||seize<2n)throw Error('Invalid settlement quote.');
+  return {actor,borrower,loanId,cap:decimal(pay+pay/10000n+1n),minimum:decimal(seize*995n/1000n),expires:Date.now()+45000};
+}
+export async function poolLiquidate(actor,quote) {
+  if(quote.actor!==actor || Date.now()>=quote.expires) throw Error('Refresh the settlement quote.');
+  return invoke(actor, 'liquidate_capped', [
+    addrVal(actor),addrVal(quote.borrower),u64Val(quote.loanId),i128Val(quote.cap),i128Val(quote.minimum)
   ]);
 }
 
@@ -350,7 +373,23 @@ export async function expectedInterest(loanId, addr) {
 // ── Compatibility Aliases ─────────────────────────────────────────────────────
 
 /** Alias for getHealthFactor — used in some older view components. */
-export async function getHealthInfo(addr)         { return readOnly('get_health_factor', [addrVal(addr)]); }
+export async function getHealthInfo(addr)         { return readOnly('get_health_info', [addrVal(addr)]); }
 
 /** Get details of a specific fixed deposit by address and FD ID. */
 export async function getFD(addr, fdId)           { return readOnly('get_fd', [addrVal(addr), u64Val(fdId)]); }
+
+// Use the candidate payoff view or reproduce the deployed pool's integer formula
+// at the simulated ledger timestamp. The contract caps payment at execution.
+export async function loanPayoff(address, id) {
+  if (!termPool) {
+    const due = await readOnly('payoff',[addrVal(address),u64Val(id)]);
+    if (due == null) throw Error('Repayment quote unavailable.');
+    return decimal(due);
+  }
+  const [loan,stats] = await Promise.all([getLoan(address,id),getPoolStats()]);
+  if (!loan || !stats || loan.borrower !== address || loan.status[0] !== 'Active') throw Error('Active loan unavailable.');
+  const interest = loan.principal * (stats.accumulated_rate - loan.rate_index_at) / 10000n;
+  const periods = stats.last_update > loan.due_date ? (stats.last_update-loan.due_date)/172800n : 0n;
+  const penalty = loan.principal * periods * 150n / 10000n;
+  return decimal(loan.principal + interest + penalty - loan.amount_repaid);
+}

@@ -1,10 +1,11 @@
+import {referenceRate,deviation} from '../store/stellarMarket';
 import {useEffect,useState} from 'react';
 import {Dialog} from '@base-ui/react/dialog';
 import {ArrowLeftRight,ArrowUpRight} from 'lucide-react';
 import {useWalletStore} from '../store/wallet';
 import {issuer,requestSwap} from '../store/dex';
 
-const preview=import.meta.env.MODE==='model';
+const preview=import.meta.env.MODE==='sample';
 const enabled=import.meta.env.VITE_STELLAR_NETWORK==='TESTNET';
 
 function SwapForm(){
@@ -17,7 +18,9 @@ function SwapForm(){
   const [error,setError]=useState('');
   const [receipt,setReceipt]=useState(null);
   const from=sellXlm?'XLM':'USDC',to=sellXlm?'USDC':'XLM';
-  function clear(){setQuote(null);setError('');}
+  const [ack,setAck]=useState(false);
+  const warn=quote && (quote.diff==null || Math.abs(quote.diff)>5);
+  function clear(){setAck(false);setQuote(null);setError('');}
   useEffect(()=>{
     if(!quote) return;
     const timer=setInterval(()=>setSeconds(Math.max(0,quote.expires-Math.floor(Date.now()/1000))),1000);
@@ -30,16 +33,16 @@ function SwapForm(){
     clear();
     setBusy('Finding a route…');
     try{
-      const next=await requestSwap(amount,sellXlm,address,preview);
+      const [next,rate]=await Promise.all([requestSwap(amount,sellXlm,address,preview),referenceRate().catch(()=>null)]);
       setSeconds(Math.max(0,next.expires-Math.floor(Date.now()/1000)));
-      setQuote(next);
+      setQuote({...next,diff:deviation(next,rate)});
     }catch(e){
       setError(e.response?.status===404?'Account unavailable. Fund your testnet wallet first.':
         e.response?'Horizon could not quote this trade. Try again.':e.message);
     }finally{setBusy('');}
   }
   async function confirm(){
-    if(busy || preview || !enabled || !quote?.tx || !seconds) return;
+    if((warn && !ack) || busy || preview || !enabled || !quote?.tx || !seconds) return;
     setBusy('Check your wallet and wait for confirmation…');
     try{setReceipt(await submitSwap(quote));}
     catch(e){clear();setError(e.message||'Swap cancelled.');}
@@ -77,6 +80,8 @@ function SwapForm(){
             <div><dt>Quote expires</dt><dd>{seconds?seconds+'s':'Expired'}</dd></div>
           </dl>}
           {quote?.extraReserve && <p>This transaction also opens a USDC trustline. Its reserve stays in your wallet while the line is open.</p>}
+          {quote && <p>{quote.diff==null ? "Reflector price unavailable." : "Quoted output vs Reflector · "+quote.diff.toFixed(2)+"%"}</p>}
+          {warn && !preview && <label><input type="checkbox" checked={ack} onChange={e=>setAck(e.target.checked)}/> I understand this testnet rate differs from the reference by over 5% or cannot be verified.</label>}
           <p>Stellar DEX quote, independent of the USD chart. Both sides of the swap use your wallet.</p>
           <details><summary>Asset and account</summary>Testnet USDC issuer<br/>{issuer}{quote?.path.map((a,i)=><div key={i}>{a.getCode()} {a.getIssuer()}</div>)}{!preview && <><br/>Recipient<br/>{address}</>}</details>
           {preview && <p>Live quotes only in preview. Signing is disabled.</p>}
@@ -85,7 +90,7 @@ function SwapForm(){
           <div className="review-actions">
             <Dialog.Close type="button" className="action-btn" disabled={!!busy}>Cancel</Dialog.Close>
             {quote && seconds>0 && !preview?
-              <button key="confirm" type="button" className="submit-btn" disabled={!!busy} onClick={confirm}>Sign swap</button>:
+              <button key="confirm" type="button" className="submit-btn" disabled={!!busy || (warn && !ack)} onClick={confirm}>Sign swap</button>:
               <button key="quote" className="submit-btn" disabled={!!busy||!amount}>{quote?'Refresh quote':'Get quote'}</button>}
           </div>
         </form>}

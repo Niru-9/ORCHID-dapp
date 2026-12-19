@@ -7,7 +7,8 @@
     "dev": "vite --port=3000 --host=0.0.0.0",
     "build": "vite build",
     "preview": "vite preview",
-    "model": "vite --config model.config.js --mode model --host 127.0.0.1 --port 5174",
+    "local": "vite --host 127.0.0.1 --port 5174 --strictPort",
+    "model": "vite --config model.config.js --mode sample --host 127.0.0.1 --port 5176 --strictPort",
     "diagnostics": "vite --mode diagnostics --host 127.0.0.1 --port 5175",
     "clean": "rm -rf dist",
     "test": "vitest run"

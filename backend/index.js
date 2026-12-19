@@ -20,14 +20,14 @@
  * All persistent state lives in Upstash Redis (see db.js).
  * All smart contract interactions are read-only (see soroban.js).
  */
-if (process.env.NODE_ENV !== 'production') require('dotenv').config();
+if (process.env.NODE_ENV !== 'production') require('dotenv').config({ path: require('node:path').join(__dirname, '.env') });
 
 const express   = require('express');
 const cors      = require('cors');
 const rateLimit = require('express-rate-limit');
 const db        = require('./db');
 const { processPendingDisbursements } = require('./disburse');
-const { verifyEscrowResolved } = require('./soroban');
+const soroban = require('./soroban');
 
 const app = express();
 
@@ -36,13 +36,16 @@ const ALLOWED_ORIGINS = [
   'https://orchiddapp.vercel.app',
   'http://localhost:3000',
   'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:5174',
+  'http://localhost:5174',
   process.env.FRONTEND_URL,
 ].filter(Boolean);
 
 app.use(cors({
   origin: (origin, cb) => {
     if (!origin) return cb(null, true);
-    if (origin.endsWith('.vercel.app')) return cb(null, true);
+
     if (ALLOWED_ORIGINS.includes(origin)) return cb(null, true);
     cb(new Error(`CORS: origin ${origin} not allowed`));
   },
@@ -73,11 +76,11 @@ const writeLimiter = rateLimit({
 app.use(generalLimiter);
 
 // ── Input validation helpers ──────────────────────────────────────────────────
-const STELLAR_ADDR_RE = /^G[A-Z2-7]{55}$/;
+const { StrKey } = require('@stellar/stellar-sdk');
 const TX_HASH_RE      = /^[a-fA-F0-9]{64}$/;
 
 function isValidStellarAddress(addr) {
-  return typeof addr === 'string' && STELLAR_ADDR_RE.test(addr);
+  return typeof addr === 'string' && StrKey.isValidEd25519PublicKey(addr);
 }
 function isValidTxHash(hash) {
   return typeof hash === 'string' && TX_HASH_RE.test(hash);
@@ -107,7 +110,7 @@ app.get('/health', async (_req, res) => {
     const metrics = await db.getMetrics();
     checks.redis = { status: 'ok', total_nodes: metrics.total_nodes, total_txs: metrics.total };
   } catch (e) {
-    checks.redis = { status: 'error', message: e.message };
+    checks.redis = { status: 'error', message: 'Database unavailable' };
   }
 
   // Check Stellar Horizon connectivity
@@ -151,10 +154,35 @@ app.get('/api/monitor', async (_req, res) => {
 });
 
 // ── USERS ─────────────────────────────────────────────────────────────────────
+const walletProof = require('./wallet-proof');
+const resolution = require('./resolution');
+const audience = req => req.get('Origin') || 'Orchid API';
+
+app.post('/api/auth/challenge', writeLimiter, async (req, res) => {
+  try {
+    const challenge = await walletProof.issue(makeRedis(), req.body ?? {}, audience(req));
+    if (!challenge) return res.status(400).json({error:'Invalid wallet or action'});
+    res.set('Cache-Control','no-store').json(challenge);
+  } catch {
+    res.status(503).json({error:'Wallet verification unavailable'});
+  }
+});
+
+async function authorized(req, res, wallet, action, id) {
+  try {
+    if (await walletProof.consume(makeRedis(),wallet,action,id,req.body.proof,audience(req))) return true;
+    res.status(401).json({error:'Sign a fresh wallet challenge for this action.'});
+  } catch {
+    res.status(503).json({error:'Wallet verification unavailable'});
+  }
+  return false;
+}
+
 app.post('/api/users/register', writeLimiter, async (req, res) => {
-  const { wallet_address } = req.body;
+  const { wallet_address } = req.body ?? {};
   if (!wallet_address || !isValidStellarAddress(wallet_address))
     return res.status(400).json({ error: 'Invalid wallet_address — must be a valid Stellar G... address' });
+  if (!await authorized(req,res,wallet_address,'register')) return;
   try { res.json(await db.registerWallet(wallet_address.trim())); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -171,7 +199,7 @@ app.get('/api/users/list', async (_req, res) => {
 
 // ── TRANSACTIONS ──────────────────────────────────────────────────────────────
 app.post('/api/transactions/record', writeLimiter, async (req, res) => {
-  const { tx_hash, amount, source_account, type, success } = req.body;
+  const { tx_hash, amount, source_account, type, success } = req.body ?? {};
   if (!tx_hash || !isValidTxHash(tx_hash))
     return res.status(400).json({ error: 'Invalid tx_hash — must be a 64-char hex string' });
   if (source_account && !isValidStellarAddress(source_account))
@@ -196,7 +224,7 @@ app.get('/api/transactions/recent', async (_req, res) => {
 // Backend only handles legacy pool custody wallet disbursements as fallback.
 
 app.get('/api/disburse/pending', async (_req, res) => {
-  try { res.json({ disbursements: await db.getAllDisbursements() }); }
+  try { res.json({ disbursements: await db.getPendingDisbursements() }); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -213,11 +241,14 @@ app.get('/api/disburse/pending', async (_req, res) => {
 //   Abandoned intent tracking: reliability scoring (Section 6)
 
 const INTENT_TTL_SECS      = 12;
-const INTENT_KEY      = (id) => `orchid:intent:${id}`;
-const CALLERS_KEY     = (id) => `orchid:intent_callers:${id}`;
+// Numeric escrow IDs restart on each deployment.
+const CASE_PREFIX = `orchid:testnet:${process.env.ESCROW_CONTRACT_ID}`;
+const INTENT_KEY      = (id) => `${CASE_PREFIX}:intent:${id}`;
+const CALLERS_KEY     = (id) => `${CASE_PREFIX}:intent_callers:${id}`;
 const USER_STATS_KEY  = (addr) => `orchid:user_stats:${addr}`; // PHASE 8: Full stats tracking
-const INTENT_TRACKING_KEY = (addr, escrowId) => `orchid:intent_track:${addr}:${escrowId}`; // Track individual intents
-const ESCROW_RESOLVED_KEY = (escrowId) => `orchid:escrow_resolved:${escrowId}`; // GLOBAL escrow resolution state
+const TRACK_PREFIX = CASE_PREFIX + ':intent_track:';
+const INTENT_TRACKING_KEY = (addr, escrowId) => `${TRACK_PREFIX}${addr}:${escrowId}`;
+const ESCROW_RESOLVED_KEY = (escrowId) => `orchid:testnet:${process.env.ESCROW_CONTRACT_ID}:escrow_resolved:${escrowId}`; // GLOBAL escrow resolution state
 
 // SECTION 3: Dynamic priority window based on reward size
 // HIGH reward (>0.2 XLM) → 5s, MEDIUM (>0.1 XLM) → 8s, LOW → 12s
@@ -403,13 +434,7 @@ async function getBondLostCount(redis, address) {
 }
 
 // Shared Redis factory — avoids re-instantiating per request
-function makeRedis() {
-  const { Redis } = require('@upstash/redis');
-  return new Redis({
-    url:   process.env.UPSTASH_REDIS_REST_URL,
-    token: process.env.UPSTASH_REDIS_REST_TOKEN,
-  });
-}
+function makeRedis() { return db.redis; }
 
 // Helper to safely parse Redis data (Upstash auto-parses JSON)
 function parseRedisData(data) {
@@ -418,20 +443,21 @@ function parseRedisData(data) {
   try { return JSON.parse(data); } catch { return null; }
 }
 
-// POST /api/intent/:escrow_id  { caller, is_arbiter?, reward_stroops?, caller_balance?, stake_amount?, escrow_arbitrators? }
+// POST /api/intent/:escrow_id  { caller, proof }
 // Signal intent to resolve. Respects dynamic priority window — rejects overwrites during it.
 // PHASE 10 HARDENING: Real arbiter authority check
 app.post('/api/intent/:escrow_id', writeLimiter, async (req, res) => {
-  const escrowId = parseInt(req.params.escrow_id, 10);
-  if (!Number.isFinite(escrowId) || escrowId < 1)
+  const escrowId = /^[1-9]\d*$/.test(req.params.escrow_id) ? Number(req.params.escrow_id) : NaN;
+  if (!Number.isSafeInteger(escrowId) || escrowId < 1)
     return res.status(400).json({ error: 'Invalid escrow_id' });
 
-  const { caller, is_arbiter, reward_stroops, caller_balance, stake_amount, escrow_arbitrators } = req.body;
+  const { caller } = req.body ?? {};
   if (!caller || !isValidStellarAddress(caller))
     return res.status(400).json({ error: 'Invalid caller — must be a valid Stellar G... address' });
 
   const redis = makeRedis();
   
+  if (!await authorized(req,res,caller,'intent',escrowId)) return;
   // PHASE 8 — SECTION 1: Load user stats
   const userStatsRaw = await redis.get(USER_STATS_KEY(caller)).catch(() => null);
   let userStats = {
@@ -498,26 +524,18 @@ app.post('/api/intent/:escrow_id', writeLimiter, async (req, res) => {
   const reliabilityScore = getReliabilityScore(userStats);
   const lowReliability = isLowReliability(userStats);
 
-  // SECTION 1: Minimum balance check (anti-spam)
-  if (caller_balance !== undefined && Number(caller_balance) < MIN_BALANCE_STROOPS) {
-    return res.status(403).json({
-      error: 'Insufficient balance to signal intent',
-      required_balance: MIN_BALANCE_STROOPS,
-      your_balance: caller_balance,
-    });
+  const context = await soroban.getIntentContext(escrowId, caller);
+  if (!context) return res.status(503).json({error:'Escrow verification unavailable'});
+  if (context.resolved || context.inactive) return res.status(409).json({error:'No open dispute'});
+  if (BigInt(context.balance) < BigInt(MIN_BALANCE_STROOPS)) {
+    return res.status(403).json({error:'Insufficient balance to signal intent',
+      required_balance:MIN_BALANCE_STROOPS, your_balance:context.balance});
   }
-
-  // PHASE 10 — SECTION 1: Calculate stake weight
-  const stakeStroops = stake_amount || 0;
+  const reward_stroops = context.reward;
+  const stakeStroops = context.stake;
   const stakeWeight = calculateStakeWeight(stakeStroops);
-  const isArbiter = is_arbiter || false;
-  
-  // PHASE 10 HARDENING — SECTION 1: Real arbiter authority check
-  // Check if caller is actually assigned to THIS specific escrow
-  const escrowArbitratorsList = escrow_arbitrators || [];
-  const isAssignedArbiter = Array.isArray(escrowArbitratorsList) && 
-                            escrowArbitratorsList.some(addr => addr === caller);
-
+  const isAssignedArbiter = context.assigned;
+  const isArbiter = isAssignedArbiter;
   // PHASE 10 — SECTION 6 & 7: Load bond tracking data
   const bondLost = await getBondLostCount(redis, caller);
   
@@ -811,8 +829,8 @@ app.post('/api/intent/:escrow_id', writeLimiter, async (req, res) => {
 // Read current intent state. Returns null intent if expired or never set.
 // PHASE 8: Includes reliability scoring and behavioral data
 app.get('/api/intent/:escrow_id', async (req, res) => {
-  const escrowId = parseInt(req.params.escrow_id, 10);
-  if (!Number.isFinite(escrowId) || escrowId < 1)
+  const escrowId = /^[1-9]\d*$/.test(req.params.escrow_id) ? Number(req.params.escrow_id) : NaN;
+  if (!Number.isSafeInteger(escrowId) || escrowId < 1)
     return res.status(400).json({ error: 'Invalid escrow_id' });
 
   const redis = makeRedis();
@@ -869,138 +887,27 @@ app.get('/api/intent/:escrow_id', async (req, res) => {
 // PHASE 10 — SECTION 2: Track successful resolution execution with bond release
 // PHASE 11 — ON-CHAIN VERIFICATION: Verify escrow is resolved on-chain before updating Redis
 app.post('/api/intent/:escrow_id/executed', writeLimiter, async (req, res) => {
-  const escrowId = parseInt(req.params.escrow_id, 10);
-  if (!Number.isFinite(escrowId) || escrowId < 1)
+  const escrowId = /^[1-9]\d*$/.test(req.params.escrow_id) ? Number(req.params.escrow_id) : NaN;
+  if (!Number.isSafeInteger(escrowId) || escrowId < 1)
     return res.status(400).json({ error: 'Invalid escrow_id' });
 
-  const { caller, success } = req.body;
-  if (!caller || !isValidStellarAddress(caller))
-    return res.status(400).json({ error: 'Invalid caller' });
+  const { caller, tx_hash } = req.body ?? {};
+  if (!isValidStellarAddress(caller) || !isValidTxHash(tx_hash))
+    return res.status(400).json({error:'A wallet and transaction hash are required'});
 
-  const redis = makeRedis();
-  
-  // PHASE 11 — STEP 3: Verify on-chain resolution before updating Redis
-  // This ensures backend state matches blockchain state
-  console.log(JSON.stringify({
-    event: 'VERIFY_ONCHAIN_RESOLUTION',
-    escrow_id: escrowId,
-    caller,
-    timestamp: Date.now(),
-  }));
-  
-  const isResolvedOnChain = await verifyEscrowResolved(escrowId);
-  
-  if (!isResolvedOnChain) {
-    console.error(JSON.stringify({
-      event: 'ONCHAIN_VERIFICATION_FAILED',
-      escrow_id: escrowId,
-      caller,
-      reason: 'Escrow not resolved on-chain',
-      timestamp: Date.now(),
-    }));
-    
-    return res.status(400).json({
-      error: 'Escrow not resolved on-chain',
-      message: 'The escrow must be resolved on the blockchain before updating backend state',
-    });
+  try {
+    const proof = await soroban.resolutionReceipt(escrowId,caller,tx_hash.toLowerCase());
+    if (proof?.pending) return res.status(202).json({verified_onchain:false,pending:true});
+    if (!proof) return res.status(422).json({error:'Transaction does not confirm this resolution'});
+    const added = await resolution.credit(makeRedis(), [
+      ESCROW_RESOLVED_KEY(escrowId), USER_STATS_KEY(caller), BOND_TRACKING_KEY(caller),
+      INTENT_TRACKING_KEY(caller,escrowId), INTENT_KEY(escrowId), CALLERS_KEY(escrowId),
+    ],proof);
+    return res.json({success:true,verified_onchain:true,credited:added === 1});
+  } catch {
+    return res.status(503).json({error:'Resolution verification unavailable'});
   }
-  
-  console.log(JSON.stringify({
-    event: 'ONCHAIN_VERIFICATION_SUCCESS',
-    escrow_id: escrowId,
-    caller,
-    timestamp: Date.now(),
-  }));
-  
-  // PHASE 11 — STEP 4: Check if already marked as resolved in Redis (duplicate protection)
-  const alreadyResolved = await redis.get(ESCROW_RESOLVED_KEY(escrowId)).catch(() => null);
-  if (alreadyResolved) {
-    console.log(JSON.stringify({
-      event: 'DUPLICATE_RESOLUTION_ATTEMPT',
-      escrow_id: escrowId,
-      caller,
-      timestamp: Date.now(),
-    }));
-    
-    return res.status(409).json({
-      error: 'Escrow already marked as resolved',
-      message: 'This escrow has already been processed',
-    });
-  }
-  
-  // Load user stats
-  const userStatsRaw = await redis.get(USER_STATS_KEY(caller)).catch(() => null);
-  let userStats = {
-    total_intents: 0,
-    successful_resolutions: 0,
-    failed_resolutions: 0,
-    abandoned_intents: 0,
-    last_intent_timestamp: 0,
-  };
-  if (userStatsRaw) {
-    const parsed = parseRedisData(userStatsRaw);
-    if (parsed) userStats = parsed;
-  }
-
-  // Update stats based on outcome
-  if (success !== false) {
-    userStats.successful_resolutions += 1;
-    
-    // PHASE 10 HARDENING — SECTION 2: Bond lifecycle - release and reduce on success
-    const bondData = await redis.get(BOND_TRACKING_KEY(caller)).catch(() => null);
-    if (bondData) {
-      const bond = parseRedisData(bondData);
-      if (bond) {
-        bond.bond_reserved = false;
-        bond.intent_active = false; // Mark intent as completed
-        bond.released_at = Date.now();
-        // Reduce bond_lost by 1 on successful execution (reward good behavior, min 0)
-        bond.bond_lost = Math.max(0, (bond.bond_lost || 0) - 1);
-        await redis.set(BOND_TRACKING_KEY(caller), JSON.stringify(bond), { ex: 86400 * 7 });
-      }
-    }
-  } else {
-    userStats.failed_resolutions += 1;
-    // PHASE 10 HARDENING — SECTION 2: Failed execution (race loss) - no bond penalty
-    // Mark intent as inactive but don't increment bond_lost (race loss is normal)
-    const bondData = await redis.get(BOND_TRACKING_KEY(caller)).catch(() => null);
-    if (bondData) {
-      const bond = parseRedisData(bondData);
-      if (bond) {
-        bond.intent_active = false;
-        await redis.set(BOND_TRACKING_KEY(caller), JSON.stringify(bond), { ex: 86400 * 7 });
-      }
-    }
-  }
-
-  // SECTION 3 — FORCE CLEANUP AFTER RESOLUTION: Mark escrow as globally resolved
-  // This is the SINGLE SOURCE OF TRUTH for resolution state
-  console.log(`[DEBUG] Setting escrow resolved key for escrow ${escrowId}`);
-  await redis.set(ESCROW_RESOLVED_KEY(escrowId), JSON.stringify({
-    resolved_at: Date.now(),
-    resolved_by: caller,
-  }), { ex: 86400 * 7 }); // Keep for 7 days
-  console.log(`[DEBUG] Escrow resolved key set: ${ESCROW_RESOLVED_KEY(escrowId)}`);
-  
-  // SECTION 3 — Delete ALL intent tracking keys for this escrow (cleanup stale intents)
-  const pattern = `orchid:intent_track:*:${escrowId}`;
-  const trackingKeys = await redis.keys(pattern).catch(() => []);
-  console.log(`[DEBUG] Cleaning up ${trackingKeys.length} tracking keys for escrow ${escrowId}`);
-  
-  for (const key of trackingKeys) {
-    await redis.del(key).catch(() => {});
-  }
-
-  await redis.set(USER_STATS_KEY(caller), JSON.stringify(userStats), { ex: 86400 * 30 });
-
-  res.json({ 
-    success: true,
-    reliability_score: getReliabilityScore(userStats),
-    user_stats: userStats,
-    verified_onchain: true,
-  });
 });
-
 // PHASE 9 — Get full user statistics and reliability score with enforcement status
 app.get('/api/user-stats/:address', async (req, res) => {
   const { address } = req.params;
@@ -1065,8 +972,8 @@ app.get('/api/user-stats/:address', async (req, res) => {
 
 // SECTION 8 — TEST SYNC: Debug endpoint for test synchronization
 app.get('/api/debug/intent/:escrow_id', async (req, res) => {
-  const escrowId = parseInt(req.params.escrow_id, 10);
-  if (!Number.isFinite(escrowId) || escrowId < 1)
+  const escrowId = /^[1-9]\d*$/.test(req.params.escrow_id) ? Number(req.params.escrow_id) : NaN;
+  if (!Number.isSafeInteger(escrowId) || escrowId < 1)
     return res.status(400).json({ error: 'Invalid escrow_id' });
 
   const redis = makeRedis();
@@ -1096,7 +1003,7 @@ async function processAbandonedIntents() {
   const redis = makeRedis();
   
   // SECTION 2 — Step 1: Scan for all intent tracking keys
-  const pattern = 'orchid:intent_track:*';
+  const pattern = TRACK_PREFIX + '*';
   const keys = await redis.keys(pattern).catch(() => []);
   
   let abandonedCount = 0;
@@ -1117,11 +1024,9 @@ async function processAbandonedIntents() {
       
       // SECTION 2 — Step 3: Check abandonment condition (age > TTL)
       if (ageMs > (INTENT_TTL_SECS * 1000)) {
-        // Extract address and escrow_id from key: orchid:intent_track:{address}:{escrowId}
-        const parts = key.split(':');
-        if (parts.length >= 4) {
-          const address = parts[2];
-          const escrowId = parts[3];
+        const parts = key.slice(TRACK_PREFIX.length).split(':');
+        if (parts.length === 2) {
+          const [address, escrowId] = parts;
           
           // SECTION 2 & 4 — GLOBAL ESCROW CHECK (CRITICAL): Check if escrow is resolved
           // This is the ONLY source of truth - ignore local flags
@@ -1266,9 +1171,14 @@ app.get('/api/debug/escrow-resolved/:escrow_id', async (req, res) => {
   });
 });
 
-app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
+app.use((err, _req, res, _next) => {
+  const status = err.status === 400 || err.status === 413 ? err.status : 500;
+  res.status(status).json({error:status === 400 ? 'Invalid JSON' : status === 413 ? 'Payload too large' : 'Request failed'});
+});
 app.use((req, res) => res.status(404).json({ error: 'Not found', path: req.path }));
 
+module.exports = app;
+if (require.main === module) {
 // ── Scheduler ─────────────────────────────────────────────────────────────────
 // SECTION 1 — BACKGROUND PROCESSOR: Run every 10 seconds
 setInterval(async () => {
@@ -1289,3 +1199,5 @@ setInterval(async () => {
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => console.log(`🚀 Orchid backend on port ${PORT}`));
+
+}

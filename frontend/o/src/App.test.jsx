@@ -2,14 +2,14 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import App from './App';
 
-const session = vi.hoisted(() => ({ address: null }));
+const session = vi.hoisted(() => ({ address: null, connect: vi.fn() }));
 vi.mock('./store/wallet', () => ({
   useWalletStore: () => ({
     address: session.address, fetchBalance: vi.fn(),
     balance: null,
     isConnecting: false,
     error: null,
-    connect: vi.fn(),
+    connect: session.connect,
     disconnect: vi.fn(),
     sendTransaction: vi.fn(),
     resetConnection: vi.fn(),
@@ -48,14 +48,16 @@ describe('App Component', () => {
   it('keeps wallet connection on the app entry page', () => {
     window.history.replaceState({}, '', '/app');
     render(<App />);
-    expect(screen.getAllByRole('button', { name: /Connect wallet/i }).length).toBeGreaterThan(0);
+    expect(session.connect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Connect wallet' }));
+    expect(session.connect).toHaveBeenCalledTimes(1);
     window.history.replaceState({}, '', '/');
   });
 
   it('explains escrow before connecting', () => {
     render(<App />);
     expect(screen.queryByText(/Connect wallet/i)).toBeNull();
-    expect(screen.getAllByRole('link',{name:'Open app'})).toHaveLength(1);
+    expect(screen.getByRole('link',{name:'Open app'})).toHaveAttribute('href','/app');
     expect(screen.getByRole('link',{name:'Docs'})).toHaveAttribute('href','/docs');
     const heading = screen.getByRole('heading', { name: 'Smart escrow' });
     heading.click();

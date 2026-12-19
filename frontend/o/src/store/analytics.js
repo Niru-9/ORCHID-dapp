@@ -108,8 +108,8 @@ export const useAnalytics = create(
       avgSettlementMs: null,    // moving average of (confirmedAt - submittedAt) in ms
 
       // ── Live Horizon data (not persisted) ──────────────────────────────────
-      poolBalance: 0,
-      escrowBalance: 0,
+      poolBalance: null,
+      escrowBalance: null,
       ledgerSettlementSec: null,
       networkStatus: 'Measuring...',
       networkColor: 'var(--text-muted)',
@@ -345,21 +345,13 @@ export const useAnalytics = create(
       // FETCH POOL + ESCROW BALANCES
       // ─────────────────────────────────────────────────────────────────────
       fetchBalances: async () => {
-        const getBalance = async (addr) => {
-          if (!addr) return 0;
-          try {
-            const data = await fetchJson(`${HORIZON}/accounts/${addr}`);
-            const native = data.balances?.find(b => b.asset_type === 'native');
-            return parseFloat(native?.balance || 0);
-          } catch { return 0; }
-        };
-
-        const [poolBalance, escrowBalance] = await Promise.all([
-          getBalance(POOL_ADDR),
-          getBalance(ESCROW_ADDR),
+        const [stats, escrowBalance] = await Promise.all([
+          import('./pool_contract').then(m => m.getPoolStats()).catch(() => null),
+          import('./escrow_contract').then(m => m.escrowXlmBalance()).catch(() => null),
         ]);
-
-        set({ poolBalance, escrowBalance });
+        const poolBalance = stats?.total_supplied == null || stats.total_borrowed == null
+          ? null : Number(stats.total_supplied - stats.total_borrowed) / 1e7;
+        set({poolBalance, escrowBalance});
       },
 
       // ─────────────────────────────────────────────────────────────────────

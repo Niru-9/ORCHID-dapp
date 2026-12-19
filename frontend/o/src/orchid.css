@@ -408,7 +408,7 @@ button, input, select, textarea { font: inherit; }
 .service-hero p { color:#c3becf; max-width:min(42vw,450px); font-size:clamp(16px,1.35vw,20px); margin-top:24px; line-height:1.65; }
 .service-hero>div:last-child { position:relative; }
 .orbit { position:absolute; width:42%; aspect-ratio:1; right:-2%; display:grid; place-items:center; }
-.orbit img { width:90%; mix-blend-mode:screen; transform:rotate(18deg); }
+.orbit-flower { position:relative; width:90%; mix-blend-mode:screen; transform:rotate(18deg); }
 .orbit i { position:absolute; width:120%; height:58%; border:1px solid #e6cdf63b; border-radius:50%; transform:rotate(-32deg); }
 .orbit i:nth-child(3) { transform:rotate(40deg); width:105%; height:88%; }
 .orbit i:last-child { transform:rotate(80deg); height:76%; width:105%; }
@@ -426,7 +426,7 @@ button, input, select, textarea { font: inherit; }
 
 /* Individual transforms preserve each illustration's original angle. */
 @media (prefers-reduced-motion: no-preference) {
-  .flower, .orbit img {
+  .flower, .orbit-flower {
     animation: orchid-arrival 4.6s cubic-bezier(.22,.68,.25,1) both;
     translate: var(--drift-x,0px) var(--drift-y,0px);
     transition: translate .8s cubic-bezier(.2,.75,.25,1);
@@ -443,3 +443,7 @@ button, input, select, textarea { font: inherit; }
   from { rotate:-25deg; }
   to { rotate:0deg; }
 }
+:is(.flower,.orbit-flower) > img { width:100%; display:block; aspect-ratio:1; }
+:is(.flower,.orbit-flower) > canvas { position:absolute; inset:-6%; width:112%; height:112%; visibility:hidden; }
+:is(.flower,.orbit-flower)[data-moving] > img { visibility:hidden; }
+:is(.flower,.orbit-flower)[data-moving] > canvas { visibility:visible; }

@@ -1,8 +1,9 @@
-// Local design review only. Serve with vite --config model.config.js --mode model.
+// Only the explicit sample server may replace the wallet with fixtures.
 import base from './vite.config.js';
 export default env => {
-  if (env.command !== 'serve' || env.mode !== 'model') throw Error('Local model only');
+  if (env.command !== 'serve') throw Error('Local model only');
   const config = base(env);
+  if (env.mode !== 'sample') return config;
   config.plugins.unshift({
     name: 'orchid-design-model',
     enforce: 'pre',

@@ -76,8 +76,8 @@ export default function NetworkStats() {
       <div style={{ marginBottom: '0.75rem', fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.1em', fontWeight: 700 }}>Volume</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
         <StatCard icon={Coins} label="Total Network Volume" value={totalVolume > 0 ? `${fmt(totalVolume)} XLM` : '—'} sub="All confirmed transactions" color="#38bdf8" />
-        <StatCard icon={Landmark} label="Pool Liquidity (TVL)" value={`${fmt(poolBalance)} XLM`} sub="Live balance of liquidity pool" color="#22c55e" />
-        <StatCard icon={ShieldCheck} label="Escrow Locked" value={`${fmt(escrowBalance)} XLM`} sub="Live balance of escrow account" color="#f59e0b" />
+        <StatCard icon={Landmark} label="Available liquidity" value={poolBalance == null ? '—' : `${fmt(poolBalance)} XLM`} sub="Live balance of liquidity pool" color="#22c55e" />
+        <StatCard icon={ShieldCheck} label="Escrow incl. stakes" value={escrowBalance == null ? '—' : `${fmt(escrowBalance)} XLM`} sub="Live balance of escrow account" color="#f59e0b" />
       </div>
 
       {/* Section: Escrow */}

@@ -96,6 +96,9 @@ async function sendFromCustody(senderKeypair, recipient, amount, memo = '') {
  *  5. Record the tx in analytics
  */
 async function processPendingDisbursements() {
+  // Restored queues can contain already settled payments. Soroban handles
+  // current payouts. Enable the legacy worker only after reconciliation.
+  if (process.env.ENABLE_LEGACY_PAYOUTS !== 'true') return;
   // Guard: if no custody keys are configured, skip silently
   // (Soroban contracts handle payouts directly in the new architecture)
   if (!process.env.POOL_SECRET_KEY && !process.env.ESCROW_SECRET_KEY) {

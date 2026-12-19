@@ -1,0 +1,72 @@
+// Opt-in disposable price-shock fixture. Never modifies an existing contract.
+const assert=require('node:assert/strict');
+const {S,network,rpc,admin,user,arbs,A,B,address,amount,log,delay,call,build,sim,read,sign,write,deploy,v,xlm,coll,usdc,native}=require('./isolated-testnet');
+const {eligible}=require('../keeper');
+const automatic=process.argv.includes('--auto-test3');
+const keeper=arbs[0],K=automatic?require('node:child_process').execFileSync('stellar',['keys','address','test3'],{encoding:'utf8'}).trim():keeper.publicKey();
+async function run(){
+  assert.equal((await rpc.getNetwork()).passphrase,network);
+  await rpc.requestAirdrop(A,'https://friendbot.stellar.org/');
+  await sign(admin,'fund',(automatic?[user]:[user,keeper]).map(k=>S.Operation.createAccount({destination:k.publicKey(),startingBalance:'300'})),true);
+  const rates='CCF5H4TNSECE2LYEFQNDGL65HPHPSCMFKC4537FMRNH43NJYZMMDZXM2';
+  assert.equal(await read(rates,'rates_version'),1);
+  const targetHealth=process.argv.includes('--target-health');
+  if(automatic)assert.ok(targetHealth);
+  const start=(await rpc.getLatestLedger()).sequence;
+  const pool=await deploy('pool',targetHealth);
+  await write(admin,pool,'init_market',address(A),address(rates),address(xlm),address(coll));
+  assert.equal(await read(pool,'feed_config'),null);
+  if(!automatic)await sign(keeper,'keeper trust',[S.Operation.changeTrust({asset:usdc})],true);
+  await sign(user,'acquire collateral',[S.Operation.changeTrust({asset:usdc}),
+    S.Operation.pathPaymentStrictReceive({sendAsset:native,sendMax:'30',destination:B,destAsset:usdc,destAmount:'2',path:[]})],true);
+  await write(admin,pool,'deposit',address(A),amount(100));
+  await write(user,pool,'deposit_collateral',address(B),amount(2));
+  const price=async (asset,n)=>assert.equal((await write(admin,pool,'set_price',address(asset),v(BigInt(n),'i128'))).value,true);
+  await price(xlm,100000);
+  await price(coll,1000000);
+  const {value:id}=await write(user,pool,'borrow',address(B),amount(13),v(30));
+  const loan=()=>read(pool,'get_loan',address(B),v(id));
+  const health=()=>read(pool,'get_health_factor',address(B));
+  const balance=(asset,who)=>read(asset,'balance',address(who));
+  const initial=await loan();
+  const before=await health();
+  assert.ok(before>10000n);
+  log('cooldown',{pool,before,expires:initial.originated_at+300n});
+  await delay(Math.max(0,Number(initial.originated_at+305n)*1000-Date.now()));
+  await price(xlm,100000);
+  await price(coll,830000);
+  const hf=await health();
+  const now=BigInt(Math.floor(Date.now()/1000));
+  assert.ok(initial.due_date>now && hf<10000n && eligible(initial,hf,now));
+  const args=[address(K),address(B),v(id)];
+  const tx=build(await rpc.getAccount(K),[call(pool,'liquidate',args)]);
+  const simulation=await sim(tx,'quote');
+  const event=simulation.events.map(x=>x.event()).find(e=>e.type().name==='contract' &&
+    e.contractId()?.equals(S.StrKey.decodeContract(pool)) && S.scValToNative(e.body().v0().topics()[0])==='liquidate');
+  const [who,num,pay,seize]=S.scValToNative(event.body().v0().data());
+  assert.ok(who===B && num===id && pay>0n && pay<70000000n && seize>0n);
+  const cap=pay+pay/10000n+1n, minimum=seize*995n/1000n;
+  assert.ok(minimum*830000n>=cap*100000n);
+  const cash=await balance(xlm,pool);
+  const initialUSDC=await balance(coll,K);
+  const {hash}=automatic ? await require('../keeper').run({pool,start,borrower:B,id}) :
+    await write(keeper,pool,'liquidate_capped',...args,v(cap,'i128'),v(minimum,'i128'));
+  const paid=(await balance(xlm,pool))-cash, received=await balance(coll,K)-initialUSDC;
+  const remaining=await read(pool,'get_collateral',address(B));
+  const after=await health(),score=await read(pool,'get_credit_score',address(B));
+  assert.ok(paid<=cap && paid>0n && received>=minimum && after>10000n);
+  assert.equal(remaining+received,20000000n);
+  assert.equal(score,550);
+  assert.equal((await loan()).amount_repaid,paid);
+  log('liquidated',{hash,before,hf,after,paid,received,remaining,score});
+  if(targetHealth)assert.ok(after>=10999n&&after<=11001n&&paid<65000000n,'unexpected recovery size');
+  await write(user,pool,'repay',address(B),v(id),amount(10));
+  await write(user,pool,'withdraw_collateral',address(B),v(remaining,'i128'));
+  const state=await read(pool,'get_pool_state');
+  assert.equal(state.total_borrowed,0n);
+  await write(admin,pool,'withdraw',address(A),v(state.total_supplied,'i128'));
+  assert.equal(await balance(coll,pool),0n);
+  assert.equal(await balance(xlm,pool),await read(pool,'get_protocol_fees')+await read(pool,'get_insurance_fund'));
+  log('PASS',{pool,hash});
+}
+if(require.main===module&&process.argv.includes('--disposable-shock'))run().catch(e=>{console.error(e.message);process.exitCode=1});

@@ -42,7 +42,7 @@ import { StellarWalletsKit } from '@creit.tech/stellar-wallets-kit/sdk';
 const RPC_URL      = import.meta.env.VITE_SOROBAN_RPC_URL || 'https://soroban-testnet.stellar.org';
 const CONTRACT_ID  = import.meta.env.VITE_ESCROW_CONTRACT_ID;
 const NETWORK_PASS = Networks.TESTNET;
-const BACKEND_URL  = import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_API_URL || 'http://localhost:5000';
+import {API_BASE as BACKEND_URL, walletProof} from './walletProof';
 const BASE_FEE     = '300000'; // 0.03 XLM — covers Soroban compute fees
 
 // Native XLM token contract address on Stellar testnet
@@ -93,7 +93,7 @@ function i128Val(xlm) {
  *
  * Returns { hash, result } on success. Throws on any failure.
  */
-async function invokeContract(callerAddress, method, args) {
+async function invokeContract(callerAddress, method, args, contract = CONTRACT_ID) {
   if (!CONTRACT_ID) throw new Error('VITE_ESCROW_CONTRACT_ID not set');
 
   const account = await rpcServer.getAccount(callerAddress);
@@ -102,7 +102,7 @@ async function invokeContract(callerAddress, method, args) {
     networkPassphrase: NETWORK_PASS,
   })
     .addOperation(Operation.invokeContractFunction({
-      contract: CONTRACT_ID,
+      contract,
       function: method,
       args,
     }))
@@ -152,15 +152,15 @@ async function invokeContract(callerAddress, method, args) {
  * Uses a simulation-only account so no wallet connection is needed to read data.
  * Returns the decoded native JS value, or null on failure.
  */
-async function readOnly(method, args) {
-  if (!CONTRACT_ID) return null;
+async function readOnly(method, args, contract = CONTRACT_ID) {
+  if (!contract) return null;
   try {
     const account = new Account(SIMULATION_SOURCE, '0');
     const tx = new TransactionBuilder(account, {
       fee: BASE_FEE, networkPassphrase: NETWORK_PASS,
     })
       .addOperation(Operation.invokeContractFunction({
-        contract: CONTRACT_ID, function: method, args,
+        contract, function: method, args,
       }))
       .setTimeout(60)
       .build();
@@ -384,11 +384,12 @@ export async function contractGetEligibleArbiterCount() {
  * Caller earns a reward: max(0.05 XLM, 5% of the fee/slash pool).
  */
 export async function contractResolveDispute(callerAddress, escrowId, afterDeadline=false) {
-  if(namedPanel) return invokeContract(callerAddress,afterDeadline?'force_finalize':'finalize',[u64Val(escrowId)]);
-  return invokeContract(callerAddress, 'resolve_dispute', [
-    addressVal(callerAddress),
-    u64Val(escrowId),
-  ]);
+  const result = namedPanel
+    ? await invokeContract(callerAddress,afterDeadline?'force_finalize':'finalize',[u64Val(escrowId)])
+    : await invokeContract(callerAddress,'resolve_dispute',[addressVal(callerAddress),u64Val(escrowId)]);
+  // Only report a confirmed ledger hash. All resolution screens use this path.
+  void trackResolutionExecution(callerAddress,escrowId,result.hash);
+  return result;
 }
 
 /**
@@ -509,6 +510,36 @@ export async function contractRegisterArbiter(arbiterAddress, stakeAmount) {
   ]);
 }
 
+export async function escrowXlmBalance() {
+  if (!CONTRACT_ID) return null;
+  const raw = await readOnly('balance',[addressVal(CONTRACT_ID)],NATIVE_TOKEN);
+  return raw == null ? null : Number(raw)/1e7;
+}
+
+// Keep the previous bond separate. Only these two explicit exit operations
+// can target the old escrow after the testnet switch.
+const previousEscrow = CONTRACT_ID === 'CD7UV6CWHQ7KBJBTJJ5HHGNS7VMQK7Q4CVYAGFLAMUJIFLBI37QLU6MY' ? 'CDLRZOT5PS2XVI6TNQGLFP4QU4TZ2BNG63P24R6HGTLWRQPTEZWHUCFL' : null;
+export async function previousBond(wallet) {
+  if (!previousEscrow) return null;
+  const args = [addressVal(wallet)];
+  const stake = await readOnly('get_arbiter_stake', args, previousEscrow);
+  if (stake == null) throw Error('Previous stake unavailable');
+  if (!stake) return null;
+  const unlock = await readOnly('get_unstake_at', args, previousEscrow);
+  if (unlock == null) throw Error('Previous cooldown unavailable');
+  return {wallet, stake, unlock:Number(unlock), contract:previousEscrow};
+}
+export function exitPreviousBond(wallet, claim) {
+  if (!previousEscrow) throw Error('Previous escrow is not configured');
+  return invokeContract(wallet, claim ? 'claim_unstake' : 'request_unstake', [addressVal(wallet)], previousEscrow);
+}
+
+// Older contracts only support full-size bonds.
+export async function contractEntryStake() {
+  const amount = await readOnly('get_entry_stake', []);
+  return amount == null ? 500 : Number(amount)/1e7;
+}
+
 /** Get the full list of registered arbiters. */
 export async function contractGetArbiters() {
   return readOnly('get_arbiters', []);
@@ -564,7 +595,7 @@ export async function contractSetFee(adminAddress, newFeeBps) {
 // ── Resolution Intent (Off-chain Advisory Coordination) ───────────────────────
 // These functions talk to the backend Redis layer, NOT the smart contract.
 // They coordinate who is "about to" resolve a dispute to reduce race conditions.
-// This is purely advisory — the contract itself has no access control on resolve_dispute.
+// The resolver signs the on-chain transaction separately from the advisory message.
 
 /**
  * signalResolutionIntent — tells the backend "I'm about to resolve this dispute."
@@ -579,19 +610,13 @@ export async function contractSetFee(adminAddress, newFeeBps) {
  * Returns { blocked: false, ... } if intent was accepted.
  * Returns { blocked: true, ... } if a higher-priority resolver already claimed it.
  */
-export async function signalResolutionIntent(callerAddress, escrowId, isArbiter = false, rewardStroops = 0, callerBalance = 0, stakeAmount = 0, escrowArbitrators = []) {
+export async function signalResolutionIntent(caller, escrowId) {
   try {
-    const res = await fetch(`${BACKEND_URL}/api/intent/${escrowId}`, {
+    const proof = await walletProof(caller,'intent',Number(escrowId));
+    const res = await fetch(BACKEND_URL + '/api/intent/' + escrowId, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ 
-        caller: callerAddress, 
-        is_arbiter: isArbiter,
-        reward_stroops: rewardStroops,
-        caller_balance: callerBalance,
-        stake_amount: stakeAmount,
-        escrow_arbitrators: escrowArbitrators,
-      }),
+      body: JSON.stringify({caller, proof}),
     });
     const data = await res.json().catch(() => null);
     if (res.status === 409) return { blocked: true, ...data };           // higher priority resolver exists
@@ -615,21 +640,19 @@ export async function getResolutionIntent(escrowId) {
   } catch { return null; }
 }
 
-/**
- * trackResolutionExecution — reports whether a resolution attempt succeeded or failed.
- * Used to build the resolver's reliability score over time.
- * Non-critical — failures are silently ignored.
- */
-export async function trackResolutionExecution(callerAddress, escrowId, success = true) {
-  try {
-    await fetch(`${BACKEND_URL}/api/intent/${escrowId}/executed`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ caller: callerAddress, success }),
-    });
-  } catch { /* silent — non-critical */ }
+// A delayed RPC response must never cause a second wallet submission.
+async function trackResolutionExecution(caller, escrowId, tx_hash) {
+  for (let attempt=0; attempt<3; attempt++) {
+    try {
+      const response = await fetch(BACKEND_URL + '/api/intent/' + escrowId + '/executed', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({caller,tx_hash}),
+      });
+      if (response.status !== 202 && response.status < 500) return;
+    } catch { /* retry the advisory receipt only */ }
+    if (attempt < 2) await new Promise(resolve=>setTimeout(resolve, 2000*(attempt+1)));
+  }
 }
-
 /**
  * getUserStats — fetch a resolver's full behavioral stats from the backend.
  * Returns: { total_intents, successful_resolutions, failed_resolutions, abandoned_intents }

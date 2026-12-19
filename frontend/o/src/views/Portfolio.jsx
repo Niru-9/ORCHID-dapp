@@ -1,7 +1,10 @@
+import {useLoanQuotes} from '../store/useLoanQuotes';
+import {termPool} from '../store/testnetContracts';
+import {collateralUnit} from '../store/stellarMarket';
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useWalletStore } from '../store/wallet';
-import { useLendingStore, calcRepayAmount, calcFdPayout } from '../store/lending';
+import { useLendingStore } from '../store/lending';
 import { useNavigate } from 'react-router-dom';
 import { TrendingUp, TrendingDown, Shield, Landmark, Coins, BarChart2, ExternalLink, AlertTriangle } from 'lucide-react';
 
@@ -27,7 +30,10 @@ function StatCard({ label, value, sub, color, icon: Icon, onClick }) {
 
 export default function Portfolio() {
   const { address, balance } = useWalletStore();
-  const { loans, deposits, fixedDeposits, creditScore, poolBalance, poolUtilization, fetchPoolBalance } = useLendingStore();
+  const { loans, deposits:localDeposits, positions, positionWallet, positionError, fixedDeposits:localFixed, creditScore, poolBalance, poolUtilization, fetchPoolBalance } = useLendingStore();
+  const legacy=termPool || import.meta.env.MODE==='sample';
+  const deposits=legacy?localDeposits:(positionWallet===address ? positions||[] : []);
+  const fixedDeposits=legacy?localFixed:[];
   const navigate = useNavigate();
 
   const [onChainCollateral, setOnChainCollateral] = useState(null);
@@ -54,11 +60,7 @@ export default function Portfolio() {
 
   // Derived metrics
   const totalSupplied = deposits.reduce((acc, d) => acc + d.amount, 0);
-  const activeLoans = loans.filter(l => l.status === 'Active' || l.status === 'Partial');
-  const totalBorrowed = activeLoans.reduce((acc, l) => {
-    const daysLate = Math.max(0, Math.ceil((Date.now() - new Date(l.dueDate)) / 86400000));
-    return acc + calcRepayAmount(l.amount, l.apy, l.term, daysLate) - l.amountRepaid;
-  }, 0);
+  const {activeLoans,quotes,totalBorrowed} = useLoanQuotes(loans,address);
   const activeFDs = fixedDeposits.filter(f => f.status === 'Active');
   const totalFDLocked = activeFDs.reduce((acc, f) => acc + f.amount, 0);
   const totalFDPayout = activeFDs.reduce((acc, f) => acc + f.payout, 0);
@@ -114,9 +116,9 @@ export default function Portfolio() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '1rem', marginBottom: '2rem' }}>
         <StatCard label="Wallet Balance" value={`${parseFloat(balance || 0).toFixed(2)} XLM`} sub="Available to use" color="#38bdf8" icon={Coins} />
         <StatCard label="Total Supplied" value={`${totalSupplied.toFixed(2)} XLM`} sub={`${deposits.length} position${deposits.length !== 1 ? 's' : ''}`} color="#10b981" icon={TrendingUp} onClick={() => navigate('/lending')} />
-        <StatCard label="Total Borrowed" value={`${totalBorrowed.toFixed(2)} XLM`} sub={`${activeLoans.length} active loan${activeLoans.length !== 1 ? 's' : ''}`} color={totalBorrowed > 0 ? '#ef4444' : 'var(--text-muted)'} icon={TrendingDown} onClick={() => navigate('/lending')} />
+        <StatCard label="Total Borrowed" value={totalBorrowed == null ? '—' : totalBorrowed.toFixed(2)+' XLM'} sub={`${activeLoans.length} active loan${activeLoans.length !== 1 ? 's' : ''}`} color={totalBorrowed > 0 ? '#ef4444' : 'var(--text-muted)'} icon={TrendingDown} onClick={() => navigate('/lending')} />
         <StatCard label="FD Locked" value={`${totalFDLocked.toFixed(2)} XLM`} sub={`Payout: ${totalFDPayout.toFixed(2)} XLM`} color="#a855f7" icon={Landmark} onClick={() => navigate('/lending')} />
-        <StatCard label="Collateral" value={loading ? '...' : `${(onChainCollateral || 0).toFixed(2)} XLM`} sub="Locked in pool contract" color="#f59e0b" icon={Shield} onClick={() => navigate('/lending')} />
+        <StatCard label="Collateral" value={loading ? '...' : `${(onChainCollateral || 0).toFixed(2)} ${collateralUnit}`} sub="Locked in pool contract" color="#f59e0b" icon={Shield} onClick={() => navigate('/lending')} />
         <StatCard label="Health Factor" value={loading ? '...' : onChainHealth !== null ? onChainHealth.toFixed(2) : '—'} sub={healthLabel} color={healthColor} icon={BarChart2} />
       </div>
 
@@ -126,7 +128,7 @@ export default function Portfolio() {
           <div>
             <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 600, marginBottom: '0.5rem' }}>Net DeFi Position</div>
             <div style={{ fontSize: '2.5rem', fontWeight: 800, fontFamily: 'Orbitron, sans-serif', color: netColor }}>
-              {netPosition >= 0 ? '+' : ''}{netPosition.toFixed(2)} XLM
+              {totalBorrowed == null ? '—' : (netPosition >= 0 ? '+' : '')+netPosition.toFixed(2)+' XLM'}
             </div>
             <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '0.35rem' }}>
               Supplied + FD Locked − Outstanding Debt
@@ -149,21 +151,21 @@ export default function Portfolio() {
           </div>
           <div className="table-container">
             <table>
-              <thead><tr><th>Loan ID</th><th>Amount</th><th>Rate</th><th>Due</th><th>Remaining</th><th>Status</th></tr></thead>
+              <thead><tr><th>Loan ID</th><th>Amount</th><th>Entry APR</th><th>Due</th><th>Remaining</th><th>Status</th></tr></thead>
               <tbody>
                 {activeLoans.map((loan, i) => {
                   const daysLate = Math.max(0, Math.ceil((Date.now() - new Date(loan.dueDate)) / 86400000));
-                  const remaining = calcRepayAmount(loan.amount, loan.apy, loan.term, daysLate) - loan.amountRepaid;
+                  const remaining = quotes[loan.id] == null ? null : Number(quotes[loan.id]);
                   const isOverdue = daysLate > 0;
                   return (
                     <tr key={i}>
-                      <td className="mono" style={{ fontSize: '0.72rem', color: 'var(--accent-glow)' }}>{loan.id.slice(-8)}</td>
+                      <td className="mono" style={{ fontSize: '0.72rem', color: 'var(--accent-glow)' }}>{loan.contract_loan_id || loan.id.slice(-8)}</td>
                       <td style={{ fontWeight: 600 }}>{loan.amount} {loan.asset}</td>
-                      <td style={{ color: isOverdue ? '#ef4444' : '#eab308' }}>{(loan.apy + Math.floor(daysLate / 2) * 1.5).toFixed(1)}%</td>
+                      <td style={{ color: isOverdue ? '#ef4444' : '#eab308' }}>{loan.apy.toFixed(2)}%</td>
                       <td style={{ color: isOverdue ? '#ef4444' : 'var(--text-muted)', fontWeight: isOverdue ? 700 : 400, fontSize: '0.8rem' }}>
                         {isOverdue ? `${daysLate}d overdue` : new Date(loan.dueDate).toLocaleDateString()}
                       </td>
-                      <td style={{ fontWeight: 600, color: isOverdue ? '#ef4444' : 'var(--text-main)' }}>{remaining.toFixed(4)} XLM</td>
+                      <td style={{ fontWeight: 600, color: isOverdue ? '#ef4444' : 'var(--text-main)' }}>{remaining == null ? '—' : remaining.toFixed(4)+' XLM'}</td>
                       <td><span className={`badge ${isOverdue ? 'error' : 'warning'}`}>{isOverdue ? 'Overdue' : 'Active'}</span></td>
                     </tr>
                   );

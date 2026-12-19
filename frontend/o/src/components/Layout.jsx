@@ -1,8 +1,11 @@
+import {loanSnapshot,supplySnapshot} from '../store/positions';
+import {termPool} from '../store/testnetContracts';
 import {useAlerts} from '../store/alerts';
 import { Dialog } from '@base-ui/react/dialog';
 import { useEffect, useState } from 'react';
 import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { useWalletStore } from '../store/wallet';
+import { useLendingStore } from '../store/lending';
 import { useNetworkStats } from '../store/networkStats';
 import Sidebar from '../components/Sidebar';
 import ToastContainer from '../components/Toast';
@@ -12,6 +15,35 @@ export default function Layout() {
   const { pathname } = useLocation();
   const { address, fetchBalance } = useWalletStore();
   const { registerNode, seedLiquidityFromChain, fetchSettlementTime } = useNetworkStats();
+
+  // Scores are owned by the active deployment and wallet, never by this device.
+  useEffect(() => {
+    if (import.meta.env.MODE === 'sample' || !useLendingStore.setState) return;
+    let active = true;
+    useLendingStore.setState({creditScore:null});
+    if (!address) return;
+    const refresh = async () => {
+      if (document.hidden) return;
+      const pool=import.meta.env.VITE_POOL_CONTRACT_ID;
+      const prior=useLendingStore.getState();
+      const score = await import('../store/pool_contract').then(m=>m.getCreditScore(address)).catch(()=>null);
+      if (active) useLendingStore.setState({creditScore:Number.isInteger(score) ? score : null});
+      if(!active || !pool || termPool)return;
+      try{
+        const m=await import('../store/pool_contract');
+        const [rows,supply,state]=await Promise.all([m.getUserLoans(address),m.getSupplyPosition(address),m.getPoolStats()]);
+        if(!active)return;
+        const current=useLendingStore.getState();
+        if(current.loans!==prior.loans || current.deposits!==prior.deposits)return;
+        const loans=loanSnapshot(current.loans,address,pool,rows);
+        const positions=supplySnapshot(supply,state);
+        useLendingStore.setState({loans,positions,positionWallet:address,positionError:false});
+      }catch{if(active)useLendingStore.setState({positionError:true});}
+    };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    return () => {active=false; clearInterval(timer);};
+  }, [address, pathname]);
 
   // Controls whether the sidebar drawer is open on mobile
   // (On desktop the sidebar is always visible via CSS)
@@ -72,7 +104,7 @@ export default function Layout() {
         </div>
         {/* React Router renders the matched child route here */}
         <main className="workspace" data-page={pathname.slice(1)}>
-          {import.meta.env.MODE === 'model' && <div className="model-note">Design preview · Sample wallet · Signing disabled <a href="/app">Replay entry</a></div>}
+          {import.meta.env.MODE === 'sample' && <div className="model-note">Design preview · Sample wallet · Signing disabled <a href="/app">Replay entry</a></div>}
           <Outlet context={market}/>
         </main>
       </div>

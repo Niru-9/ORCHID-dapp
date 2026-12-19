@@ -2,7 +2,12 @@
   "name": "backend",
   "version": "1.0.0",
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "keeper:local": "node keeper.js --market --test3 --watch",
+    "keeper:auto": "node keeper.js --market --test3 --watch --execute --max-10",
+    "market:verify": "node deploy-market-v2.js",
+    "keeper:status": "node keeper-status.js",
+    "reconcile:payouts": "node tests/reconcile-payouts.js"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^14.6.0",

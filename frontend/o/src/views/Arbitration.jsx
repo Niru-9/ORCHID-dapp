@@ -5,7 +5,7 @@ import { Switcher, Metrics } from '../components/Workspace';
  * This page is for registered arbiters and anyone who wants to resolve disputes.
  *
  * What you can do here:
- *   - Register as an arbiter by staking XLM (min 500 XLM)
+ *   - Register as an arbiter by staking XLM
  *   - See your stake, reputation score, and reliability stats
  *   - View all disputed escrows and your personal dispute queue
  *   - Vote Release (pay seller) or Refund (pay buyer) on disputes you're assigned to
@@ -26,7 +26,7 @@ import { motion } from 'framer-motion';
 import { useWalletStore } from '../store/wallet';
 import { useToast } from '../components/Toast';
 import {
-  contractGetArbiters,
+  contractGetArbiters, contractEntryStake, previousBond, exitPreviousBond,
   contractGetArbiterStake,
   contractRegisterArbiter,
   contractVote,
@@ -43,7 +43,6 @@ import {
   contractGetDisputeSpikeStatus,
   signalResolutionIntent,
   getResolutionIntent,
-  trackResolutionExecution,
   getUserStats,
 } from '../store/escrow_contract';
 import ConfirmModal from '../components/ConfirmModal';
@@ -63,12 +62,45 @@ function fmtDeadline(ts) {
   return h > 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${m}m`;
 }
 
+function PreviousStake({address}) {
+  const [record,setRecord]=useState(null);
+  const [busy,setBusy]=useState(false);
+  const [refresh,setRefresh]=useState(0);
+  const toast=useToast();
+  useEffect(()=>{
+    let current=true;
+    if(address) previousBond(address).then(value=>{if(current)setRecord(value);})
+      .catch(()=>{if(current)setRecord({wallet:address,error:true});});
+    return ()=>{current=false;};
+  },[address,refresh]);
+  if(!address || record?.wallet!==address)return null;
+  if(record.error)return <p role="status">Previous stake unavailable. <button onClick={()=>setRefresh(n=>n+1)}>Retry</button></p>;
+  const waiting=record.unlock*1000>Date.now();
+  async function exit(){
+    if(!record.unlock && !window.confirm('Start the seven-day cooldown for your previous stake? This removes you from new cases on the original contract. Your current stake stays active.'))return;
+    setBusy(true);
+    try{
+      await exitPreviousBond(address,!!record.unlock);
+      toast.success(record.unlock?'Previous stake claimed':'Previous stake cooldown started');
+      setRefresh(n=>n+1);
+    }catch(e){ toast.error(e.message); }
+    finally{setBusy(false);}
+  }
+  return <section className="card" style={{marginBottom:'1rem'}}>
+    <h3 className="card-title">Previous stake · {fmtXlm(record.stake)} XLM</h3>
+    <p className="card-subtitle">Held separately on the <a href={'https://stellar.expert/explorer/testnet/contract/'+record.contract} target="_blank" rel="noreferrer">original escrow contract ↗</a>.</p>
+    {waiting ? <p>Claim from {new Date(record.unlock*1000).toLocaleString()}</p> :
+      <button className="action-btn" disabled={busy} onClick={exit}>{record.unlock?'Claim previous stake':'Unstake previous bond'}</button>}
+  </section>;
+}
+
 export default function Arbitration() {
   const { address } = useWalletStore();
   const toast = useToast();
 
   const [tab, setTab] = useState('queue');
   const [myStake, setMyStake] = useState(null);
+  const [minimum,setMinimum] = useState(500);
   const [stakeInput, setStakeInput] = useState('');
   const [registering, setRegistering] = useState(false);
   const [myStats, setMyStats] = useState(null);
@@ -97,7 +129,7 @@ export default function Arbitration() {
     if (!address) return;
     setLoading(true);
     try {
-      const [stake, arbiters, active, stats, unstake, rep, health, spike, userStats] = await Promise.all([
+      const [stake, arbiters, active, stats, unstake, rep, health, spike, userStats, entry] = await Promise.all([
         contractGetArbiterStake(address).catch(() => 0),
         contractGetArbiters().catch(() => []),
         contractGetActiveEscrows().catch(() => []),
@@ -106,8 +138,10 @@ export default function Arbitration() {
         contractGetArbiterReputation(address).catch(() => null),
         contractGetSystemHealth().catch(() => null),
         contractGetDisputeSpikeStatus().catch(() => null),
-        getUserStats(address).catch(() => null), // PHASE 8
+        getUserStats(address).catch(() => null),
+        contractEntryStake().catch(() => 500), // PHASE 8
       ]);
+      setMinimum(entry);
       setMyStake(stake ?? 0);
       setAllArbiters(arbiters ?? []);
       const disputed = (active ?? []).filter(e => e.status === 'Disputed');
@@ -259,32 +293,8 @@ export default function Arbitration() {
       }
     } catch (_) { /* proceed — contract will reject if already resolved */ }
 
-    // ── SECTION 1: Get caller balance for minimum balance check ───────────
-    // Fetch from wallet store or contract
-    const callerBalance = useWalletStore.getState().balance ?? 0;
-    
-    // PHASE 10: Get stake amount for priority weighting
-    const stakeAmount = myStake ?? 0;
-    
-    // PHASE 10 HARDENING — SECTION 1: Get escrow arbitrators for real authority check
-    const escrowArbitrators = escrow.arbitrators || [];
-
-    // ── Signal resolution intent (advisory — does not block anyone) ────────
-    // Fires after pre-flight passes. Other users will see this on their next
-    // refresh and be warned before they attempt execution.
-    // Pass isRegistered so backend can label this as "Arbiter attempting resolution".
-    // SECTION 3: Pass reward for dynamic priority window calculation
-    // PHASE 10: Pass stake amount for priority weighting
-    // PHASE 10 HARDENING: Pass escrow arbitrators for real arbiter check
-    const intentResult = await signalResolutionIntent(
-      address, 
-      escrow.escrow_id, 
-      isRegistered,
-      estimatedReward,    // SECTION 3: for dynamic priority window
-      callerBalance,      // SECTION 1: for balance check
-      stakeAmount,        // PHASE 10: for stake weighting
-      escrowArbitrators   // PHASE 10 HARDENING: for real arbiter check
-    ).catch(() => null);
+    // The contract remains available if a wallet cannot sign advisory messages.
+    const intentResult = await signalResolutionIntent(address, escrow.escrow_id);
 
     // PHASE 9: Handle restriction error
     if (intentResult?.error === 'Account restricted due to repeated failures') {
@@ -355,7 +365,7 @@ export default function Arbitration() {
     // Optimistically update local intentMap so UI reflects immediately
     // SECTION 3: Include dynamic priority window
     const priorityWindowSecs = intentResult?.priority_window_secs ?? 8;
-    setIntentMap(prev => ({
+    if (intentResult && !intentResult.blocked) setIntentMap(prev => ({
       ...prev,
       [escrow.escrow_id]: {
         caller:            address,
@@ -500,8 +510,6 @@ export default function Arbitration() {
         try {
           await contractResolveDispute(address, escrow.escrow_id);
           
-          // PHASE 8: Track successful execution
-          await trackResolutionExecution(address, escrow.escrow_id, true).catch(() => {});
 
           const summary = await contractGetResolutionSummary(escrow.escrow_id).catch(() => null);
           if (summary) {
@@ -523,8 +531,6 @@ export default function Arbitration() {
           }
           await refresh();
         } catch (err) {
-          // PHASE 8: Track failed execution
-          await trackResolutionExecution(address, escrow.escrow_id, false).catch(() => {});
           
           const msg = err.message ?? '';
           if (msg.includes('already resolved') || msg.includes('EscrowResolved')) {
@@ -700,7 +706,7 @@ export default function Arbitration() {
             <div style={{ textAlign: 'center', padding: '3rem', color: '#aaa4ba' }}>
               <Scale size={32} style={{ margin: '0 auto 1rem', opacity: 0.3 }} />
               <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>No disputes in your queue</div>
-              <div style={{ fontSize: '0.82rem' }}>You will appear here when the protocol assigns you to a dispute based on your stake, reputation, and randomness.</div>
+              <div style={{ fontSize: '0.82rem' }}>You will appear here when the protocol assigns you to a dispute based on your stake, reputation and availability.</div>
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -726,13 +732,13 @@ export default function Arbitration() {
         </div>
       )}
 
-      {/* ── REGISTER ── */}
+      {tab === 'register' && <PreviousStake key={address} address={address}/>}
       {tab === 'register' && (
         <div className="grid-2">
           <div className="card">
             <h3 className="card-title">{isRegistered ? 'Add More Stake' : 'Register as Arbiter'}</h3>
             <p style={{ fontSize: '0.85rem', color: '#aaa4ba', marginBottom: '1.5rem', lineHeight: 1.7 }}>
-              Stake XLM to join the arbiter pool. The protocol assigns arbitrators based on stake, reputation, and randomness — you cannot be hand-picked. Selection is probabilistic and cannot be influenced by users. Pool capped at 75 arbiters. Max 25% stake concentration per arbiter.
+              Your current stake determines which cases you can review. Assignments also depend on availability and voting history.
             </p>
             {isRegistered && (
               <div style={{ background: 'rgba(34,197,94,0.08)', border: '1px solid rgba(34,197,94,0.2)', borderRadius: '8px', padding: '0.875rem', marginBottom: '1.5rem' }}>
@@ -742,14 +748,14 @@ export default function Arbitration() {
             )}
             <div style={{ background: 'rgba(184,143,255,0.06)', border: '1px solid rgba(184,143,255,0.15)', borderRadius: '8px', padding: '0.875rem', marginBottom: '1.5rem' }}>
               <div style={{ fontSize: '0.7rem', color: '#aaa4ba', textTransform: 'uppercase', fontWeight: 700 }}>Minimum Stake</div>
-              <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#c4a4ff', marginTop: '0.25rem' }}>500 XLM</div>
-              <div style={{ fontSize: '0.72rem', color: '#aaa4ba', marginTop: '0.2rem' }}>5,000,000,000 stroops — must exceed expected dispute gain</div>
+              <div style={{ fontSize: '1.25rem', fontWeight: 700, color: '#c4a4ff', marginTop: '0.25rem' }}>{minimum} XLM</div>
+              <div style={{ fontSize: '0.72rem', color: '#aaa4ba', marginTop: '0.2rem' }}>{minimum < 500 && 'Below 500 XLM, you can serve on one dispute at a time worth up to 50 XLM. '}Rewards depend on cases and votes. Your stake can be slashed.</div>
             </div>
             <form onSubmit={handleRegister} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
                 <label className="form-label">Stake Amount (XLM)</label>
-                <input type="number" step="1" min="500" value={stakeInput} onChange={e => setStakeInput(e.target.value)}
-                  placeholder="500" className="form-input" required disabled={registering} style={{ marginTop: '0.5rem' }} />
+                <input type="number" step="1" min={minimum} value={stakeInput} onChange={e => setStakeInput(e.target.value)}
+                  placeholder={String(minimum)} className="form-input" required disabled={registering} style={{ marginTop: '0.5rem' }} />
               </div>
               <button type="submit" disabled={registering || !stakeInput} className="submit-btn">
                 {registering ? <div className="spinner" /> : isRegistered ? 'Add Stake' : 'Register as Arbiter'}
@@ -802,7 +808,7 @@ export default function Arbitration() {
             <h3 className="card-title">Arbitration Rules</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem', marginTop: '0.5rem' }}>
               {[
-                ['01', 'Protocol assigns you', 'When a dispute is raised on a Mode B escrow, the protocol assigns arbitrators based on stake, reputation, and randomness. Selection is probabilistic and cannot be influenced by users.'],
+                ['01', 'Protocol assigns you', 'When a dispute is raised on a Mode B escrow, the protocol assigns arbitrators based on stake, reputation and availability.'],
                 ['02', 'Vote on disputed escrows', 'When a dispute is raised, you vote Release (pay seller) or Refund (pay buyer). One vote per escrow.'],
                 ['03', 'Majority executes', 'Once majority is reached, anyone calls resolve_dispute. The contract executes the decision atomically — no override possible.'],
                 ['04', 'Earn rewards', 'Majority voters split the dispute fee pool (after resolver cut). Minority voters lose 20% stake. Note: minority ≠ dishonest — this is a coordination mechanism, not a truth guarantee.'],
@@ -854,7 +860,7 @@ export default function Arbitration() {
             <span style={{ fontSize: '0.75rem', color: '#aaa4ba' }}>{allArbiters.length} registered</span>
           </div>
           <p style={{ fontSize: '0.82rem', color: '#aaa4ba', marginBottom: '1.25rem', lineHeight: 1.6 }}>
-            These addresses have staked XLM and are eligible to be selected as arbitrators. Copy an address to use it when creating an escrow.
+            These addresses have staked XLM and are eligible to be selected as arbitrators. The contract selects the panel when a dispute opens.
           </p>
           {allArbiters.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '2rem', color: '#aaa4ba', fontSize: '0.85rem' }}>
@@ -910,7 +916,7 @@ export default function Arbitration() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1rem' }}>
               {[
                 { label: 'Pool Size',         value: poolSize  ?? '—', color: '#60a5fa', icon: Users },
-                { label: 'Eligible Arbiters', value: eligible  ?? '—', color: '#4ade80', icon: ShieldCheck },
+                { label: 'Full stakes', value: eligible  ?? '—', color: '#4ade80', icon: ShieldCheck },
                 { label: 'Active Disputes',   value: dispCount ?? '—', color: '#f87171', icon: Gavel },
                 { label: 'System Status',     value: isPaused === null ? '—' : isPaused ? 'PAUSED' : 'ACTIVE', color: isPaused ? '#f87171' : '#4ade80', icon: Activity },
               ].map((s, i) => (

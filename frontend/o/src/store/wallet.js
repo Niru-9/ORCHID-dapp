@@ -1,4 +1,7 @@
 import { create } from 'zustand';
+import {termPool} from './testnetContracts';
+import {circleLine,availableUsdc,issuer,units as stellarUnits} from './dex';
+import {scValToNative} from '@stellar/stellar-sdk';
 import { persist } from 'zustand/middleware';
 import {
   Horizon,
@@ -50,7 +53,10 @@ const wcModules = WC_PROJECT_ID
 if (!StellarWalletsKit.isInitialized?.()) {
   StellarWalletsKit.init({
     network: isPublic ? Networks.PUBLIC : Networks.TESTNET,
-    modules: [...defaultModules(), ...wcModules],
+    modules: [...defaultModules().map(module=>{
+      if(module.productId==='freighter'){module.productName='Varial (formerly Freighter)';module.productUrl='https://varialwallet.com/';}
+      return module;
+    }), ...wcModules],
   });
 }
 
@@ -232,10 +238,12 @@ export const useWalletStore = create(
             asset_type: b.asset_type,
             asset_code: b.asset_code,
             asset_issuer: b.asset_issuer,
+            is_authorized: b.is_authorized,
+            selling_liabilities: b.selling_liabilities,
             balance: b.balance,
             limit: b.limit,
           }));
-          set({ balance: native?.balance || '0', balances: safeBalances });
+          if(get().address===address)set({ balance: native?.balance || '0', balances: safeBalances, balanceOwner:address });
         } catch (err) {
           set({ error: 'Account not funded. Use Friendbot.' });
         }
@@ -609,12 +617,29 @@ export const useWalletStore = create(
         return result.hash;
       },
 
+      enableUsdc: async () => {
+        const {address}=get();
+        if(!address || isPublic || HORIZON_URL.replace(/\/$/,'')!=='https://horizon-testnet.stellar.org')
+          throw Error('Connect a Stellar Testnet wallet.');
+        const account=await server.loadAccount(address);
+        if(!circleLine(account.balances)){
+          const tx=new TransactionBuilder(account,{fee:'1000',networkPassphrase:StellarNetworks.TESTNET})
+            .addOperation(Operation.changeTrust({asset:new Asset('USDC',issuer)})).setTimeout(60).build();
+          if(get().address!==address) throw Error('Wallet changed.');
+          await signAndSubmit(tx,address);
+        }
+        await get().fetchBalance();
+      },
       depositCollateral: async (amount) => {
         const { address } = get();
         if (!address) throw new Error('Wallet not connected');
         if (!import.meta.env.VITE_POOL_CONTRACT_ID)
           throw new Error('Pool contract not configured (VITE_POOL_CONTRACT_ID)');
 
+        if(isPublic || termPool)throw Error('Select the Stellar Testnet USDC market.');
+        const account=await server.loadAccount(address);
+        if(get().address!==address || stellarUnits(amount)>availableUsdc(circleLine(account.balances)))
+          throw Error('Check the connected wallet and available Circle USDC.');
         const { poolDepositCollateral } = await import('./pool_contract.js');
         const result = await poolDepositCollateral(address, amount);
 
@@ -633,22 +658,15 @@ export const useWalletStore = create(
 
         const { useLendingStore } = await import('./lending.js');
         const lending = useLendingStore.getState();
-        lending.validateBorrow(amount);
+        if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) throw Error('Enter a positive amount.');
 
-        const { poolDepositCollateral, poolBorrow, getMaxBorrow } = await import('./pool_contract.js');
-
-        // Check if user has collateral on-chain; if not, auto-deposit collateral = 1.6x amount
-        const maxBorrow = await getMaxBorrow(address);
-        if (!maxBorrow || parseFloat(maxBorrow) / 1e7 < parseFloat(amount)) {
-          // Need to deposit collateral first: 160% of borrow amount
-          const collateralNeeded = (parseFloat(amount) * 1.6).toFixed(7);
-          await poolDepositCollateral(address, collateralNeeded);
-        }
-
+        const { poolBorrow, getMaxBorrow, getBorrowRate } = await import('./pool_contract.js');
+        const {units} = await import('./dex.js');
+        const [maxBorrow,rate] = await Promise.all([getMaxBorrow(address),getBorrowRate()]);
+        if (maxBorrow == null || rate == null) throw Error('Borrowing terms unavailable. Refresh and try again.');
+        if (BigInt(maxBorrow) < units(amount)) throw Error('Amount exceeds available borrowing capacity. Check your collateral and overdue loans.');
         const { hash, loan_id } = await poolBorrow(address, amount, parseInt(termDays));
-
-        const loan = lending.recordBorrow(hash, amount, asset, parseInt(termDays), paymentMethod);
-
+        const loan = lending.recordBorrow(hash, amount, asset, parseInt(termDays), paymentMethod, address, Number(rate)/100);
         // Store the on-chain loan ID so repay can reference it
         if (loan_id !== null) {
           const { useLendingStore: ls } = await import('./lending.js');
@@ -679,24 +697,24 @@ export const useWalletStore = create(
         if (!loan) throw new Error('Loan not found');
         if (loan.status === 'Completed') throw new Error('Loan already fully repaid');
 
-        const { calcRepayAmount } = await import('./lending.js');
-        const now = new Date();
-        const daysLate = Math.max(0, Math.ceil((now - new Date(loan.dueDate)) / 86400000));
-        const fullRepay = calcRepayAmount(loan.amount, loan.apy, loan.term, daysLate);
-        const remaining = fullRepay - loan.amountRepaid;
-        const payAmt = partialAmount ? Math.min(parseFloat(partialAmount), remaining) : remaining;
-        if (payAmt <= 0) throw new Error('Nothing to repay');
-
-        const { poolRepay } = await import('./pool_contract.js');
-        // loan.contract_loan_id is the on-chain ID returned by poolBorrow
-        const contractLoanId = loan.contract_loan_id || 1;
-        const result = await poolRepay(address, contractLoanId, payAmt);
-
-        const repayResult = lending.recordRepayment(loanId, payAmt, result.hash);
-
+        const contractLoanId = loan.contract_loan_id;
+        if (!contractLoanId || loan.borrower !== address || loan.pool !== import.meta.env.VITE_POOL_CONTRACT_ID)
+          throw Error('Verify the original wallet, pool and loan ID before repaying this record.');
+        const {poolRepay, loanPayoff, getLoan} = await import('./pool_contract.js');
+        const {units} = await import('./dex.js');
+        const quote = await loanPayoff(address,contractLoanId);
+        const payAmt = partialAmount || quote;
+        if (units(payAmt) <= 0n || units(payAmt) > units(quote)) throw Error('Enter an amount up to the current balance.');
+        const {decimal}=await import('./dex.js');
+        const cap=!termPool && !partialAmount ? decimal(units(payAmt)+units(payAmt)/10000n+1n) : payAmt;
+        const result = await poolRepay(address, contractLoanId, cap);
+        const netPaid=termPool ? payAmt : decimal(scValToNative(result.result));
+        const confirmed = await getLoan(address,contractLoanId);
+        if (!confirmed) return {hash:result.hash, pendingRefresh:true};
+        const repayResult = lending.recordRepayment(loanId, netPaid, result.hash, confirmed);
         try {
           const { api } = await import('./api.js');
-          await api.recordTx({ tx_hash: result.hash, amount: payAmt, source_account: address, type: 'Repay', success: true });
+          await api.recordTx({ tx_hash: result.hash, amount: netPaid, source_account: address, type: 'Repay', success: true });
         } catch (_) {}
 
         await get().fetchBalance();

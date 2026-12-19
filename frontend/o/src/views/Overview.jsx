@@ -1,3 +1,6 @@
+import {useLoanQuotes} from '../store/useLoanQuotes';
+import {termPool} from '../store/testnetContracts';
+import {collateralUnit} from '../store/stellarMarket';
 import {useState, useEffect} from 'react';
 import {Link} from 'react-router-dom';
 import {PieChart, Pie, Cell} from 'recharts';
@@ -5,7 +8,7 @@ import {Wallet, ArrowUpRight, Landmark, LockKeyhole, Shield, CalendarDays} from 
 import {useAnalytics} from '../store/analytics';
 import {useNetworkStats} from '../store/networkStats';
 import {useWalletStore} from '../store/wallet';
-import {useLendingStore, calcRepayAmount} from '../store/lending';
+import {useLendingStore} from '../store/lending';
 import {PageHeading, Switcher, Metrics} from '../components/Workspace';
 
 const xlm = n => n == null ? '—' : Number(n).toLocaleString(undefined,{maximumFractionDigits:7})+' XLM';
@@ -16,7 +19,10 @@ function Row({icon:Icon,label,value,to,color,share}) {
 
 function MyPortfolio() {
   const { address, balance } = useWalletStore();
-  const { loans, deposits, fixedDeposits, creditScore, fetchPoolBalance } = useLendingStore();
+  const { loans, deposits:localDeposits, positions, positionWallet, positionError, fixedDeposits:localFixed, creditScore, fetchPoolBalance } = useLendingStore();
+  const legacy=termPool || import.meta.env.MODE==='sample';
+  const deposits=legacy?localDeposits:(positionWallet===address ? positions||[] : []);
+  const fixedDeposits=legacy?localFixed:[];
 
   const [onChainCollateral, setOnChainCollateral] = useState(null);
   const [onChainHealth, setOnChainHealth] = useState(null);
@@ -42,16 +48,12 @@ function MyPortfolio() {
   }, [address, fetchPoolBalance]);
 
   const totalSupplied   = deposits.reduce((a, d) => a + d.amount, 0);
-  const activeLoans     = loans.filter(l => l.status === 'Active' || l.status === 'Partial');
-  const totalBorrowed   = activeLoans.reduce((a, l) => {
-    const dl = Math.max(0, Math.ceil((Date.now() - new Date(l.dueDate)) / 86400000));
-    return a + calcRepayAmount(l.amount, l.apy, l.term, dl) - l.amountRepaid;
-  }, 0);
+  const {activeLoans,quotes,totalBorrowed} = useLoanQuotes(loans,address);
   const activeFDs       = fixedDeposits.filter(f => f.status === 'Active');
   const totalFDLocked   = activeFDs.reduce((a, f) => a + f.amount, 0);
   const maturedFDs      = activeFDs.filter(f => new Date(f.maturesAt) <= new Date());
-  const netPosition     = totalSupplied + totalFDLocked - totalBorrowed;
-  const collateral = onChainCollateral;
+  const netPosition     = totalBorrowed == null ? null : totalSupplied + totalFDLocked - totalBorrowed;
+  const collateral = collateralUnit==="XLM" ? onChainCollateral : null;
   const hf              = onChainHealth;
 
 
@@ -66,14 +68,14 @@ function MyPortfolio() {
   return <>
     <div className="portfolio-sheet">
       <section>
-        <h2>Asset allocation</h2>
+        <h2>Asset allocation</h2>{collateralUnit==="USDC" && <p className="quiet">Chart percentages cover XLM only. USDC is shown separately.</p>}
         <div className="allocation-chart">
           {held.length>0 && <PieChart width={144} height={144} aria-hidden="true">
             <Pie data={held} dataKey="value" innerRadius={55} outerRadius={68} startAngle={90} endAngle={-270} stroke="none" paddingAngle={2} isAnimationActive={false}>
               {held.map(a=><Cell key={a.name} fill={a.color}/>)}
             </Pie>
           </PieChart>}
-          <div>{assets.map(a=><Row key={a.name} label={a.name} icon={a.icon} color={a.color} share={gross && a.value != null ? a.value/gross*100 : null} value={xlm(a.value)} to={a.to}/>)}</div>
+          <div>{assets.map(a=><Row key={a.name} label={a.name} icon={a.icon} color={a.color} share={gross && a.value != null ? a.value/gross*100 : null} value={a.name==="Collateral" && collateralUnit==="USDC" && onChainCollateral!=null ? onChainCollateral+" USDC" : xlm(a.value)} to={a.to}/>)}</div>
         </div>
       </section>
       <section>
@@ -89,7 +91,7 @@ function MyPortfolio() {
     <section className="maturities">
       <h2>Upcoming and overdue</h2>
       {!activeLoans.length && !activeFDs.length && <p className="quiet">No loan repayments or deposit maturities are due.</p>}
-      {[...activeLoans.map(l=>({date:l.dueDate,label:'Loan repayment',amount:calcRepayAmount(l.amount,l.apy,l.term,Math.max(0,Math.ceil((Date.now()-new Date(l.dueDate))/86400000)))-l.amountRepaid,tab:'borrow'})),
+      {[...activeLoans.map(l=>({date:l.dueDate,label:'Loan repayment',amount:quotes[l.id],tab:'borrow'})),
         ...activeFDs.map(f=>({date:f.maturesAt,label:'Fixed deposit',amount:f.amount,tab:'fixed-deposit'}))]
         .sort((a,b)=>new Date(a.date)-new Date(b.date)).map((item,i)=>
           <Row key={i} icon={item.tab==='borrow'?CalendarDays:LockKeyhole} label={item.label+' · '+new Date(item.date).toLocaleDateString()}
@@ -121,7 +123,7 @@ function NetworkStatsTab() {
     <section className="maturities">
       <h2>Protocol balances and volume</h2>
       <Row icon={Landmark} label="Pool liquidity" value={xlm(poolBalance)}/>
-      <Row icon={LockKeyhole} label="Escrow balance" value={xlm(escrowBalance)}/>
+      <Row icon={LockKeyhole} label="Escrow contract incl. stakes" value={xlm(escrowBalance)}/>
       <Row icon={Wallet} label="Payment volume" value={xlm(totalVolume)}/>
     </section>
   </>;
