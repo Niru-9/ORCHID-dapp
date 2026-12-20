@@ -16,8 +16,15 @@ vi.mock('./store/wallet', () => ({
   }),
 }));
 
-vi.mock('./store/analytics', () => ({
+const sync = vi.hoisted(() => vi.fn());
+vi.mock('./store/analytics', async importOriginal => ({
+  newestFirst: (await importOriginal()).newestFirst,
   useAnalytics: () => ({
+    indexFromHorizon: sync,
+    eventLog: [
+      {txHash:'earlier',submittedAt:'2026-12-19T18:37:55Z',success:true},
+      {txHash:'latest',submittedAt:'2026-12-19T18:40:22Z',success:true},
+    ],
     totalVolume: 0,
     successCount: 0,
     failCount: 0,
@@ -40,6 +47,22 @@ vi.mock('./store/networkStats', () => ({
 }));
 
 describe('App Component', () => {
+  it('opens network activity newest first and requests a fresh sync', async () => {
+    window.history.replaceState({}, '', '/activity?tab=network');
+    session.address = 'GTESTACCOUNT';
+    try {
+      render(<App />);
+      const button = await screen.findByRole('button', {name:'Sync'});
+      expect(screen.getAllByRole('row')[1]).toHaveTextContent('latest');
+      fireEvent.click(button);
+      expect(sync).toHaveBeenCalledWith({force:true});
+      expect(screen.getByRole('link', {name:'Services'})).toHaveAttribute('href','/');
+    } finally {
+      session.address = null;
+      window.history.replaceState({}, '', '/');
+    }
+  });
+
   it('renders the ORCHID brand name', () => {
     render(<App />);
     expect(screen.getAllByText(/ORCHID/i).length).toBeGreaterThan(0);

@@ -33,7 +33,7 @@ const BACKEND_FETCH_COOLDOWN_MS = 30_000; // 30 seconds
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
 async function fetchJson(url) {
-  const res = await fetch(url);
+  const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error(`Horizon ${res.status}: ${url}`);
   return res.json();
 }
@@ -44,14 +44,11 @@ async function fetchJson(url) {
  */
 async function fetchAccountTxs(account) {
   if (!account) return [];
-  try {
-    const data = await fetchJson(
-      `${HORIZON}/accounts/${account}/transactions?order=desc&limit=${TX_PAGE_LIMIT}&include_failed=true`
-    );
-    return data._embedded?.records || [];
-  } catch {
-    return [];
-  }
+  const data = await fetchJson(
+    `${HORIZON}/accounts/${account}/transactions?order=desc&limit=${TX_PAGE_LIMIT}&include_failed=true`
+  );
+  if (!Array.isArray(data._embedded?.records)) throw new Error('Missing transaction records');
+  return data._embedded.records;
 }
 
 /**
@@ -83,6 +80,11 @@ async function fetchTxVolume(txHash) {
 }
 
 // ── BigInt-safe JSON serializer for Zustand persist ──────────────────────────
+export function newestFirst(events) {
+  const time = e => Date.parse(e.submittedAt) || Date.parse(e.confirmedAt) || 0;
+  return [...events].sort((a, b) => time(b) - time(a));
+}
+
 const bigIntSerializer = {
   serialize: (state) => JSON.stringify(state, (_key, val) =>
     typeof val === 'bigint' ? val.toString() : val
@@ -230,63 +232,53 @@ export const useAnalytics = create(
       // and merges into eventLog with real XLM amounts from operations.
       // Rate-limited: minimum 5 minutes between full index runs.
       // ─────────────────────────────────────────────────────────────────────
-      indexFromHorizon: async () => {
+      indexFromHorizon: async ({ force = false } = {}) => {
         const { isIndexing, eventLog, walletRegistry, lastIndexedAt } = get();
-        if (isIndexing) return;
-
-        // 5-minute cooldown — prevents rate limit from multiple views calling simultaneously
-        if (lastIndexedAt) {
-          const msSinceLast = Date.now() - new Date(lastIndexedAt).getTime();
-          if (msSinceLast < 5 * 60 * 1000) return;
-        }
-
+        if (isIndexing || (!force && Date.now() - Date.parse(lastIndexedAt) < 300000)) return;
         set({ isIndexing: true, indexError: null });
-
         try {
-          // Index custody accounts + all registered user wallets
-          const accounts = [...new Set([
-            POOL_ADDR, ESCROW_ADDR, ...walletRegistry
-          ].filter(Boolean))];
-
-          if (accounts.length === 0) {
-            set({ isIndexing: false, lastIndexedAt: new Date().toISOString() });
+          const accounts = [...new Set([POOL_ADDR, ESCROW_ADDR, ...walletRegistry].filter(Boolean))];
+          if (!accounts.length) {
+            set({ indexError: 'No accounts available to sync.' });
             return;
           }
-
-          const existingHashes = new Set(eventLog.map(e => e.txHash));
-          const newEntries = [];
-
+          const known = new Map(eventLog.map(e => [e.txHash, e]));
+          const updates = new Map();
+          let failures = 0;
           for (const account of accounts) {
-            const txs = await fetchAccountTxs(account);
-            for (const tx of txs) {
-              if (existingHashes.has(tx.hash)) continue;
-              existingHashes.add(tx.hash);
-
+            let records;
+            try { records = await fetchAccountTxs(account); }
+            catch { failures++; continue; }
+            for (const tx of records) {
+              const prior = known.get(tx.hash);
+              if (updates.has(tx.hash) || (prior && prior.success != null)) continue;
               const success = tx.successful === true;
-              // Fetch real operation amounts for successful txs
-              const amount = success ? await fetchTxVolume(tx.hash) : 0;
-
-              newEntries.push({
-                txHash: tx.hash,
-                amount,
-                sourceAccount: tx.source_account,
-                type: 'On-chain',
-                submittedAt: tx.created_at,
-                confirmedAt: tx.created_at,
-                success,
+              updates.set(tx.hash, {
+                txHash: tx.hash, sourceAccount: tx.source_account, type: 'On-chain',
+                amount: prior?.amount ?? (success ? await fetchTxVolume(tx.hash) : 0),
+                submittedAt: tx.created_at, confirmedAt: tx.created_at, success,
               });
             }
           }
-
-          if (newEntries.length > 0) {
-            set((s) => ({ eventLog: [...newEntries, ...s.eventLog] }));
-          }
-
-          set({ lastIndexedAt: new Date().toISOString(), isIndexing: false });
+          if (failures === accounts.length) throw new Error('Horizon unavailable');
+          // Merge against current state so wallet events recorded during sync survive.
+          set(state => {
+            const rows = new Map(state.eventLog.map(e => [e.txHash, e]));
+            for (const [hash, tx] of updates) {
+              const local = rows.get(hash);
+              rows.set(hash, { ...tx, ...local, confirmedAt: tx.confirmedAt, success: tx.success });
+            }
+            return {
+              eventLog: newestFirst([...rows.values()]),
+              lastIndexedAt: new Date().toISOString(),
+              indexError: failures ? `Updated ${accounts.length - failures} of ${accounts.length} accounts. Retry Sync.` : null,
+            };
+          });
           get().recomputeMetrics();
-          // Don't call fetchNodeCount — backend Redis is source of truth
-        } catch (err) {
-          set({ isIndexing: false, indexError: err.message });
+        } catch {
+          set({ indexError: 'Couldn’t refresh from Stellar. Showing saved activity. Retry Sync.' });
+        } finally {
+          set({ isIndexing: false });
         }
       },
 
@@ -392,7 +384,7 @@ export const useAnalytics = create(
       getAuditData: () => {
         const { eventLog, walletRegistry, successCount, failCount, totalVolume } = get();
         const seen = new Set();
-        const deduped = eventLog.filter(e => {
+        const deduped = newestFirst(eventLog).filter(e => {
           if (seen.has(e.txHash)) return false;
           seen.add(e.txHash);
           return true;

@@ -53,6 +53,14 @@ const wcModules = WC_PROJECT_ID
 if (!StellarWalletsKit.isInitialized?.()) {
   StellarWalletsKit.init({
     network: isPublic ? Networks.PUBLIC : Networks.TESTNET,
+    theme: {
+      background: '#181620', 'background-secondary': '#100e17',
+      'foreground-strong': '#fff', foreground: '#f6f2ff', 'foreground-secondary': '#c5bfd4',
+      primary: '#c8acff', 'primary-foreground': '#161022', transparent: 'transparent',
+      lighter: '#272334', light: '#30293f', 'light-gray': '#544969', gray: '#b8accd',
+      danger: '#ffaebc', border: '#413850', shadow: '0 20px 80px #05030a90',
+      'border-radius': '1rem', 'font-family': "'Plus Jakarta Sans', sans-serif",
+    },
     modules: [...defaultModules().map(module=>{
       if(module.productId==='freighter'){module.productName='Varial (formerly Freighter)';module.productUrl='https://varialwallet.com/';}
       return module;
@@ -200,7 +208,7 @@ export const useWalletStore = create(
           useAnalytics.getState().registerWallet(result.address);
           useNetworkStats.getState().registerNode(result.address);
           // Index this wallet's tx history immediately so volume is up to date
-          useAnalytics.getState().indexFromHorizon();
+          useAnalytics.getState().indexFromHorizon({ force: true });
           // Register in backend DB (persistent unique user tracking)
           try {
             const { api } = await import('./api.js');

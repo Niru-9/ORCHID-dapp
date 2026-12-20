@@ -2,10 +2,10 @@ import { Status, Metrics, PageHeading, Switcher } from '../components/Workspace'
 /**
  * Activity — combines Tx History (my wallet) + Live Transactions (network-wide)
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useWalletStore } from '../store/wallet';
-import { useAnalytics } from '../store/analytics';
+import { newestFirst, useAnalytics } from '../store/analytics';
 import { Activity as ActivityIcon, CheckCircle2, XCircle, ExternalLink, RefreshCw, Download } from 'lucide-react';
 
 const HORIZON = 'https://horizon-testnet.stellar.org';
@@ -35,6 +35,7 @@ function formatAmount(op) {
 function MyHistory({ address }) {
   const { sampleOperations } = useWalletStore();
   const [ops, setOps] = useState([]);
+  const [loadError, setLoadError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [cursor, setCursor] = useState(null);
   const [hasMore, setHasMore] = useState(true);
@@ -44,14 +45,21 @@ function MyHistory({ address }) {
     if (sampleOperations) { setOps(sampleOperations); setHasMore(false); return; }
     if (!address || loading) return;
     setLoading(true);
+    setLoadError(false);
     try {
       const cur = reset ? '' : (cursor ? `&cursor=${cursor}` : '');
-      const data = await fetch(`${HORIZON}/accounts/${address}/operations?order=desc&limit=${PAGE_SIZE}${cur}`).then(r => r.json());
-      const records = data._embedded?.records || [];
+      const data = await fetch(`${HORIZON}/accounts/${address}/operations?order=desc&limit=${PAGE_SIZE}${cur}`, {
+        cache:'no-store', signal:AbortSignal.timeout(15000),
+      }).then(r => {
+        if (!r.ok) throw new Error('History unavailable');
+        return r.json();
+      });
+      const records = data._embedded?.records;
+      if (!Array.isArray(records)) throw new Error('Invalid history');
       if (reset) setOps(records); else setOps(p => [...p, ...records]);
       setCursor(records[records.length - 1]?.paging_token || null);
       setHasMore(records.length === PAGE_SIZE);
-    } catch (_) {}
+    } catch { setLoadError(true); }
     setLoading(false);
   }, [address, cursor, loading, sampleOperations]);
 
@@ -90,6 +98,7 @@ function MyHistory({ address }) {
           <button onClick={() => { setCursor(null); setHasMore(true); fetchOps(true); }} disabled={loading} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', padding: '0.4rem 0.875rem', borderRadius: '8px', border: '1px solid var(--glass-border)', background: 'transparent', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '0.78rem' }}><RefreshCw size={13} style={{ animation: loading?'spin 1s linear infinite':'none' }} /> Refresh</button>
         </div>
       </div>
+      {loadError && <p role="alert">Couldn’t load history. Check your connection and refresh.</p>}
       <div className="card" style={{ padding: 0 }}>
         <div className="table-container" style={{ maxHeight: '55vh', overflowY: 'auto' }}>
           <table>
@@ -119,7 +128,8 @@ function MyHistory({ address }) {
 
 // ── Network Live Tab ──────────────────────────────────────────────────────────
 function NetworkLive() {
-  const { eventLog, isIndexing, indexFromHorizon, fetchBackendMetrics } = useAnalytics();
+  const viewport = useRef(null);
+  const { eventLog, isIndexing, indexError, lastIndexedAt, indexFromHorizon, fetchBackendMetrics } = useAnalytics();
 
   useEffect(() => {
     indexFromHorizon(); fetchBackendMetrics();
@@ -129,34 +139,41 @@ function NetworkLive() {
 
   const [filter, setFilter] = useState('all');
   const seen = new Set();
-  const deduped = eventLog.filter(e => { if (seen.has(e.txHash)) return false; seen.add(e.txHash); return true; });
+  const deduped = newestFirst(eventLog).filter(e => { if (seen.has(e.txHash)) return false; seen.add(e.txHash); return true; });
   const filtered = deduped.filter(e => filter==='success'?e.success===true:filter==='failed'?e.success===false:filter==='pending'?e.success===null:true);
   const stats = { total: deduped.length, success: deduped.filter(e=>e.success===true).length, failed: deduped.filter(e=>e.success===false).length, pending: deduped.filter(e=>e.success===null).length };
 
   return (
     <div>
       <Metrics items={[[ 'Indexed',stats.total],['Confirmed',stats.success],['Failed',stats.failed],['Pending',stats.pending]]}/>
+      <div role="status" style={{fontSize:14,color:'var(--text-muted)',marginBottom:12}}>
+        {isIndexing ? 'Checking Stellar for transactions…' : indexError || (lastIndexedAt &&
+          `Last checked ${new Date(lastIndexedAt).toLocaleString()} · Newest first`)}
+      </div>
       <div className="activity-filter">
         {[['all','All'],['success','Success'],['failed','Failed'],['pending','Pending']].map(([v,l])=>(
           <button key={v} onClick={()=>setFilter(v)} style={{ padding:'0.35rem 0.875rem', borderRadius:'999px', border:`1px solid ${filter===v?'var(--accent-glow)':'var(--glass-border)'}`, background:filter===v?'rgba(168,85,247,0.1)':'transparent', color:filter===v?'var(--accent-glow)':'var(--text-muted)', cursor:'pointer', fontSize:'0.78rem', fontWeight:600 }}>{l}</button>
         ))}
-        <button onClick={indexFromHorizon} disabled={isIndexing} style={{ marginLeft:'auto', display:'flex', alignItems:'center', gap:'0.4rem', padding:'0.35rem 0.875rem', borderRadius:'8px', border:'1px solid var(--glass-border)', background:'transparent', color:'var(--text-muted)', cursor:'pointer', fontSize:'0.78rem' }}>
+        <button onClick={async () => {
+          await indexFromHorizon({force:true});
+          if (viewport.current) viewport.current.scrollTop = 0;
+        }} disabled={isIndexing} style={{ marginLeft:'auto', display:'flex', alignItems:'center', gap:'0.4rem', padding:'0.35rem 0.875rem', borderRadius:'8px', border:'1px solid var(--glass-border)', background:'transparent', color:'var(--text-muted)', cursor:'pointer', fontSize:'0.78rem' }}>
           <RefreshCw size={13} style={{ animation:isIndexing?'spin 1s linear infinite':'none' }} />{isIndexing?'Syncing...':'Sync'}
         </button>
       </div>
       <div className="card" style={{ padding:0 }}>
-        <div className="table-container" style={{ maxHeight:'55vh', overflowY:'auto' }}>
+        <div ref={viewport} className="table-container" style={{ maxHeight:'55vh', overflowY:'auto' }}>
           <table>
             <thead><tr><th>Status</th><th>Tx Hash</th><th>Type</th><th>Amount</th><th>From</th><th>Time</th></tr></thead>
             <tbody>
-              {filtered.length>0?filtered.map((tx,i)=>(
-                <tr key={i}>
+              {filtered.length>0?filtered.map(tx=>(
+                <tr key={tx.txHash}>
                   <td><Status>{tx.success===true?"Completed":tx.success===false?"Failed":"Pending"}</Status></td>
                   <td style={{fontFamily:'JetBrains Mono,monospace',fontSize:'0.72rem'}}>{tx.txHash?<a href={`https://stellar.expert/explorer/testnet/tx/${tx.txHash}`} target="_blank" rel="noreferrer" style={{color:'var(--accent-glow)',display:'flex',alignItems:'center',gap:'3px'}}>{tx.txHash.slice(0,10)}... <ExternalLink size={10}/></a>:'—'}</td>
                   <td>{tx.type||'Transfer'}</td>
                   <td style={{fontWeight:600,color:'var(--text-main)'}}>{tx.amount>0?`${tx.amount.toFixed(4)} XLM`:'—'}</td>
                   <td style={{fontFamily:'JetBrains Mono,monospace',fontSize:'0.72rem',color:'var(--text-muted)'}}>{tx.sourceAccount?`${tx.sourceAccount.slice(0,6)}...${tx.sourceAccount.slice(-4)}`:'—'}</td>
-                  <td style={{fontSize:'0.78rem',color:'var(--text-muted)'}}>{tx.submittedAt?new Date(tx.submittedAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—'}</td>
+                  <td style={{fontSize:'0.78rem',color:'var(--text-muted)'}}>{tx.submittedAt?new Date(tx.submittedAt).toLocaleString([],{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—'}</td>
                 </tr>
               )):<tr><td colSpan="6" style={{textAlign:'center',color:'var(--text-muted)',padding:'3rem 0'}}>No transactions. Click Sync.</td></tr>}
             </tbody>
@@ -170,7 +187,7 @@ function NetworkLive() {
 // ── Main Component ────────────────────────────────────────────────────────────
 export default function Activity() {
   const { address } = useWalletStore();
-  const [tab, setTab] = useState('mine');
+  const [tab, setTab] = useState(() => new URLSearchParams(location.search).get('tab') === 'network' ? 'network' : 'mine');
 
   return (
     <motion.div initial={{ opacity:0, y:10 }} animate={{ opacity:1, y:0 }}>

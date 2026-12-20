@@ -28,3 +28,7 @@
  .welcome .manual-layout nav a { padding:8px 0; }
  .welcome .manual-layout nav a[aria-current] { background:none; }
 }
+
+.manual article p a,.manual article li a { display:inline; font-size:inherit; text-decoration:underline; text-underline-offset:3px; }
+.manual article section { scroll-margin-top:52px; }
+.manual article p,.manual article li { overflow-wrap:anywhere; }

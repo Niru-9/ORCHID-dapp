@@ -447,3 +447,29 @@ button, input, select, textarea { font: inherit; }
 :is(.flower,.orbit-flower) > canvas { position:absolute; inset:-6%; width:112%; height:112%; visibility:hidden; }
 :is(.flower,.orbit-flower)[data-moving] > img { visibility:hidden; }
 :is(.flower,.orbit-flower)[data-moving] > canvas { visibility:visible; }
+
+/* Public onboarding */
+.welcome .tour-trigger { font-weight:600; padding:12px 0; gap:8px; color:#e6d9fe; }
+.tour-trigger small { color:#c3b6d8; font-weight:500; }
+.payment-tour { width:min(92vw,880px); margin:auto; padding:0; color:#f9f6ff; background:#171420; border:1px solid #514362; border-radius:22px; }
+.payment-tour::backdrop { background:#05040cd9; }
+.payment-tour>div { display:flex; align-items:center; justify-content:space-between; padding:8px 10px 8px 22px; }
+.payment-tour button { padding:12px; }
+.payment-tour video { display:block; width:100%; aspect-ratio:16/9; background:#0e0c15; }
+.welcome .payment-tour a { padding:16px 22px; color:#d7bbff; }
+.welcome .guide-summary { max-width:29ch; margin-top:14px; }
+.intro h1 span { color:#d0b8ff; }
+.welcome .services-back { min-height:40px; font-size:14px; color:#d6c5ef; }
+.wallet-note { display:flex; gap:8px; align-items:center; color:#c1bacf; font-size:14px; margin-top:24px; }
+.wallet-note svg { color:#cfaeff; flex:none; }
+.welcome .service-hero h1 { font-size:clamp(36px,4.45vw,68px); }
+@media(max-width:850px) {
+  .wallet-note { justify-content:center; }
+  .welcome .guide-summary { max-width:none; }
+  .service-hero .intro-cta { flex-wrap:wrap; }
+}
+
+@media(max-width:600px) {
+  .payment-tour video { aspect-ratio:720/896; max-height:62dvh; }
+  .intro h1 { font-size:clamp(32px,10.2vw,52px); }
+}

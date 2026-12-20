@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useWalletStore } from '../store/wallet';
 import { Brand } from './Brand';
-import { LayoutDashboard, Send, LockKeyhole, TrendingUp, X, LogOut, Copy, Check,
+import { House, LayoutDashboard, Send, LockKeyhole, TrendingUp, X, LogOut, Copy, Check,
   ChartPie, ChartCandlestick, Activity, Scale, Gauge, Landmark } from 'lucide-react';
 
 const groups = [
@@ -39,6 +39,7 @@ export default function Sidebar({ onClose }) {
             <Icon size={18}/><span>{label}</span>
           </NavLink>)}
       </section>)}
+      <a className="nav-item" href="/" title="Services" aria-label="Services"><House size={18}/><span>Services</span></a>
     </nav>
     <div className="sidebar-footer">
 
